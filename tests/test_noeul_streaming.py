@@ -273,10 +273,46 @@ class TestParagraphWorkers(unittest.TestCase):
                     worker.join(3)
                     self.assertFalse(worker.is_alive())
 
-    def job(self, synth, value, rate=1):
-        a = synth.stream(value, rate, cancelled=lambda: False, wake=lambda: None)
+    def job(self, synth, value, rate=1, **extra):
+        a = synth.stream(value, rate, cancelled=lambda: False, wake=lambda: None, **extra)
         self.jobs = getattr(self, 'jobs', []) + [a]
         return a
+
+    def test_on_billed_goes_to_every_connection(self):
+        # 12-02 요청 186ff84b — 연결(조각)마다 과금 초 알림이 읽기 함수로 간다. 안 주면 그 인자를 넘기지 않는다(옛 읽기 함수 그대로)
+        value = '처음 읽을 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다.'
+        pieces = text.stream_pieces_growing(value, 1.5)
+        for give in (True, False):
+            billed, seen = [], []
+
+            def reader(t, key, lang, *, sink, **kwargs):
+                seen.append('on_billed' in kwargs)
+                sink(pcm(1000, 0.1))
+                if 'on_billed' in kwargs:
+                    kwargs['on_billed'](0.75)
+                return b'unused'
+            extra = {'on_billed': billed.append} if give else {}
+            a = self.job(engine.make_noeul_synthesize('k', reader=reader, **extra), value, 1.5)
+            self.assertTrue(wait_until(lambda: a.done))
+            self.assertEqual(seen, [give] * len(pieces))
+            self.assertEqual(billed, [0.75] * len(pieces) if give else [])
+
+    def test_live_voice_overrides_synth_voice_for_every_piece(self):
+        # 12-02 요청 6a64cf73 — 확장 흘림 길은 합성기를 노을로 만들고 맡길 때 live_voice 로 목소리를 준다.
+        # live_voice 가 없으면 합성기를 만들 때 정한 목소리(앱 직접 읽기 — 비서형을 고른 경우)
+        value = '처음 읽을 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다.'
+        for synth_voice, extra, want in ((engine.NOEUL_VOICE, {'live_voice': 'ko_narrator'}, 'ko_narrator'),
+                                         ('ko-KR-OpenAI-ko_assistant', {}, 'ko_assistant')):
+            voices = []
+
+            def reader(t, key, lang, *, sink, voice=None, **kwargs):
+                voices.append(voice)
+                sink(pcm(1000, 0.1))
+                return b'unused'
+            a = self.job(engine.make_noeul_synthesize('k', voice=synth_voice, reader=reader), value, 1.5, **extra)
+            self.assertTrue(wait_until(lambda: a.done))
+            self.assertEqual(len(voices), len(text.stream_pieces_growing(value, 1.5)))
+            self.assertEqual(set(voices), {want})
 
     def test_out_of_order_connections_are_drained_in_order_before_first_done(self):
         value = '처음 읽을 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다.'
@@ -664,8 +700,11 @@ class TestAppNoeul(unittest.TestCase):
             key, reader=reader, **kw)
 
     def test_speak_noeul_without_google_preserves_paragraphs_and_key_count(self):
-        def reader(t, key, lang, *, sink, **kw):
+        # 12-02 요청 186ff84b — 노을 사용량은 글자 수가 아니라 연결마다 OpenAI 가 알려 준 과금 초(on_billed)
+        def reader(t, key, lang, *, sink, on_billed=None, **kw):
             sink(pcm(1000, 0.2))
+            if on_billed:
+                on_billed(1.5)
             return b'ignored'
         self.fake_factory(reader)
         with patch.dict(self.ns, openai_api_key='fake-openai-key'):
@@ -674,9 +713,10 @@ class TestAppNoeul(unittest.TestCase):
             self.assertIsNotNone(s)
             self.assertTrue(_pump(self.ns, lambda: not s.is_alive()))
         self.assertEqual([v['para'] for v in s.segments], [0, 1])
-        self.assertTrue(self.ns['_counted'])
-        for voice, sent, mark in self.ns['_counted']:
-            self.assertEqual(voice, engine.NOEUL_VOICE)
+        self.assertEqual(self.ns['_counted'], [])      # 노을 글자 세기는 멈춤
+        self.assertTrue(self.ns['_billed'])
+        for sec, mark in self.ns['_billed']:
+            self.assertEqual(sec, 1.5)
             self.assertEqual(mark, usage.key_mark('fake-openai-key'))
         self.assertTrue(any(u[0] == 'reader.highlight' for u in self.ui))
 
@@ -690,13 +730,72 @@ class TestAppNoeul(unittest.TestCase):
         failed = [u[1] for u in self.ui if u[0] == 'notify_failed']
         self.assertEqual(failed[0]['message'], live.MESSAGES['no_key'])
         self.assertEqual(self.ns['_counted'], [])
+        self.assertEqual(self.ns['_billed'], [])       # 연결을 열지 않았으니 과금 초도 없다
 
     def test_voice_id_and_bilingual_label(self):
         self.assertEqual(engine.voice_lang_of(engine.NOEUL_VOICE), 'ko-KR')
         self.assertEqual(usage.usage_kind(engine.NOEUL_VOICE), 'openai')
-        self.assertEqual(usage.voice_label(engine.NOEUL_VOICE, 12, '{}', '이번 달 PC 앱 {}자'),
-                         '노을 · OpenAI 라이브 · 분당 0.05달러 (이번 달 PC 앱 12자)')
+        # 12-02 요청 186ff84b — OpenAI 목소리 칸의 숫자는 과금 초를 시간으로(time_text)
+        self.assertEqual(usage.voice_label(engine.NOEUL_VOICE, 12, '{}', '이번 달 PC 앱 {}자', time_text='이번 달 PC 앱 {}'),
+                         '노을 · OpenAI 라이브 · 분당 0.05달러 (이번 달 PC 앱 12초)')
+        self.assertEqual(usage.voice_label(engine.NOEUL_VOICE, 754, language='en', time_text='this month, PC app {}'),
+                         'Noeul · OpenAI Live · $0.05 per minute (this month, PC app 12m 34s)')
         self.assertIn('$0.05 per minute', usage.voice_label(engine.NOEUL_VOICE, language='en'))
+        # 12-02 만든 목소리 둘 — 같은 openai 종류, 이름은 Paseo 화면 이름
+        for name, live_name, ko, en in (('ko-KR-OpenAI-ko_assistant', 'ko_assistant', '비서형', 'Assistant'),
+                                        ('ko-KR-OpenAI-ko_narrator', 'ko_narrator', '낭독형', 'Narrator')):
+            self.assertTrue(engine.is_openai_voice(name))
+            self.assertEqual(engine.openai_live_voice(name), live_name)
+            self.assertEqual(engine.voice_lang_of(name), 'ko-KR')
+            self.assertEqual(usage.usage_kind(name), 'openai')
+            self.assertEqual(usage.voice_label(name, 3, '{}', '이번 달 PC 앱 {}자', time_text='이번 달 PC 앱 {}'),
+                             f'{ko} · OpenAI 라이브 · 분당 0.05달러 (이번 달 PC 앱 3초)')
+            self.assertTrue(usage.voice_label(name, language='en').startswith(f'{en} · OpenAI Live'))
+        self.assertEqual(engine.openai_live_voice(engine.NOEUL_VOICE), 'noeul')
+        self.assertFalse(engine.is_openai_voice('ko-KR-Chirp3-HD-Zephyr'))
+
+    def test_speak_custom_voice_passes_live_voice_and_counts(self):
+        # 12-02 비서형으로 읽으면 라이브 연결에 ko_assistant 가 가고, 사용량은 과금 초·OpenAI 키 칸으로 센다(요청 186ff84b)
+        voices = []
+
+        def reader(t, key, lang, *, sink, voice=None, on_billed=None, **kw):
+            voices.append(voice)
+            sink(pcm(1000, 0.2))
+            if on_billed:
+                on_billed(2.25)
+            return b'ignored'
+        self.fake_factory(reader)
+        self.ns['tts_voice_name'] = 'ko-KR-OpenAI-ko_assistant'
+        with patch.dict(self.ns, openai_api_key='fake-openai-key'):
+            self.ns['speak_text']('비서형으로 읽을 문단입니다.')
+            s = self.ns['tts_session']
+            self.assertTrue(_pump(self.ns, lambda: not s.is_alive()))
+        self.assertTrue(voices)
+        self.assertEqual(set(voices), {'ko_assistant'})
+        self.assertEqual(self.ns['_counted'], [])
+        self.assertTrue(self.ns['_billed'])
+        for sec, mark in self.ns['_billed']:
+            self.assertEqual(sec, 2.25)
+            self.assertEqual(mark, usage.key_mark('fake-openai-key'))
+
+    def test_custom_voice_preview_passes_live_voice(self):
+        voices = []
+
+        def reader(t, key, lang, *, sink, voice=None, on_billed=None, **kwargs):
+            voices.append(voice)
+            sink(pcm(1000, 0.1))
+            if on_billed:
+                on_billed(4.0)
+            return b'ignored'
+        self.fake_factory(reader)
+        self.extract('_start_noeul_preview')
+        self.ns['tts_preview_session'] = None
+        with patch.dict(self.ns, openai_api_key='fake-preview'):
+            self.ns['_start_noeul_preview']('미리 들을 문장입니다.', 1, 'ko-KR-OpenAI-ko_narrator')
+            s = self.ns['tts_preview_session']
+            self.assertTrue(s.join(3))
+        self.assertEqual(set(voices), {'ko_narrator'})
+        self.assertEqual(self.ns['_billed'], [(4.0, usage.key_mark('fake-preview'))])
 
     def extract(self, *names):
         path = Path(__file__).resolve().parents[1] / 'whisperer.py'
@@ -706,8 +805,10 @@ class TestAppNoeul(unittest.TestCase):
         exec(compile(module, str(path), 'exec'), self.ns)
 
     def test_noeul_preview_streams_without_google_and_counts(self):
-        def reader(t, key, lang, *, sink, **kwargs):
+        def reader(t, key, lang, *, sink, on_billed=None, **kwargs):
             sink(pcm(1000, 0.1))
+            if on_billed:
+                on_billed(3.0)     # 미리 듣기도 과금 초로 센다(12-02)
             return b'ignored'
         self.fake_factory(reader)
         self.extract('_start_noeul_preview')
@@ -717,7 +818,8 @@ class TestAppNoeul(unittest.TestCase):
             s = self.ns['tts_preview_session']
             self.assertTrue(s.join(3))
         self.assertEqual(s.rate, 1.5)
-        self.assertEqual(self.ns['_counted'][0][2], usage.key_mark('fake-preview'))
+        self.assertEqual(self.ns['_billed'], [(3.0, usage.key_mark('fake-preview'))])
+        self.assertEqual(self.ns['_counted'], [])
         self.assertTrue(any(np.any(b) for stream in self.ns['_streams'] for b in stream.written()))
         self.assertEqual(self.ui, [])  # 본문 하단 바·형광펜은 열지 않음
 
@@ -755,9 +857,11 @@ class TestAppNoeul(unittest.TestCase):
         exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), 'exec'), self.ns)
         self.extract('_voice_provider', '_voices_for', '_set_tts_provider')
         voices = self.ns['_voices_for']
-        self.assertEqual(voices('openai'), [engine.NOEUL_VOICE])
+        # 12-02 노을·비서형·낭독형(Paseo FEATURED_OPENAI_VOICES 와 같은 차례 — 요청 2d72423f)
+        self.assertEqual(voices('openai'), [engine.NOEUL_VOICE, 'ko-KR-OpenAI-ko_assistant', 'ko-KR-OpenAI-ko_narrator'])
         self.assertEqual(len(voices('google')), 8)
-        self.assertNotIn(engine.NOEUL_VOICE, voices('google'))
+        self.assertFalse(set(engine.OPENAI_VOICES) & set(voices('google')))
+        self.assertEqual(self.ns['_voice_provider']('ko-KR-OpenAI-ko_narrator'), 'openai')
         self.ns.update(tts_provider='google', tts_voice_name='ko-KR-Chirp3-HD-Kore', tts_google_voice='ko-KR-Chirp3-HD-Kore')
         self.ns['_set_tts_provider']('openai')
         self.assertEqual((self.ns['tts_provider'], self.ns['tts_voice_name']), ('openai', engine.NOEUL_VOICE))
@@ -772,7 +876,7 @@ class TestAppNoeul(unittest.TestCase):
         selected = [n for n in nodes if isinstance(n, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id in ('KOREAN_VOICES', 'DEFAULT_VOICE') for target in n.targets)]
         exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), 'exec'), self.ns)
-        self.assertEqual(self.ns['KOREAN_VOICES'][-1], engine.NOEUL_VOICE)
+        self.assertEqual(self.ns['KOREAN_VOICES'][-3:], list(engine.OPENAI_VOICES))
         self.assertEqual(self.ns['DEFAULT_VOICE'], 'ko-KR-Chirp3-HD-Zephyr')
         self.extract('save_settings', 'load_settings', '_voice_provider', '_voices_for', '_set_tts_provider')
         self.ns.update(current_language='ko', google_tts_api_key=None, gemini_api_key=None, openai_api_key='fake-openai-key',

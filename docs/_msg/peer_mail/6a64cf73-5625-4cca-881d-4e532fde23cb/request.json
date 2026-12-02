@@ -1,0 +1,26 @@
+{
+  "direction": "inbound",
+  "request_id": "6a64cf73-5625-4cca-881d-4e532fde23cb",
+  "envelope": {
+    "protocol": "peer_mail/1",
+    "type": "request",
+    "request_id": "6a64cf73-5625-4cca-881d-4e532fde23cb",
+    "attempt_id": "88b97128-83bc-4e31-8247-08321312a309",
+    "conversation_id": "6cf72eb4-6af7-46a5-917a-203fef77d3d1",
+    "sender_host": "PC",
+    "sender_root": "F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+    "sender_project": "Claude State Bar",
+    "recipient_host": "PC",
+    "recipient_root": "F:\\workspace\\EtcProject\\ElectronProject\\BluemingReadAloud",
+    "recipient_project": "BluemingReadAloud",
+    "intent": "change_request",
+    "header_version": 1,
+    "created_at": "2026-12-02T01:16:23.433Z",
+    "body_sha256": "e79ae40ef0258dd60d83465191c5931be75abd7db4f5239f82b4578ff6991a2b",
+    "body": "[요청] 크롬 확장 대신 읽는 창구가 확장이 보내는 목소리(voice)를 받아 쓰게 해 주세요 — 리규형님 12-02 (앞 요청 2d72423f 의 후속)\n\n## 왜\n- 앞 결과에서 \"확장 대신 읽는 길(POST /v1/tts/noeul, /v1/tts/noeul/stream)은 목소리 노을 고정 — 확장이 목소리를 보내지 않아서\"라고 하셨는데, 크롬 확장(BluemingWebReadAloud, 요청 2ae6abe7)이 같은 시각에 이미 맡기기 본문에 `voice` 칸을 더했습니다(그쪽이 이 대화에 보낸 통보 72497236 에 칸 이름·값). 그래서 지금은 확장에서 비서형·낭독형을 골라도 창구가 그 칸을 무시해 노을로 읽힙니다.\n\n## 무엇을\n- 두 창구(`/v1/tts/noeul` 한 번에 · `/v1/tts/noeul/stream` 받는 대로)의 본문 `{v:1, text, lang, rate, voice}` 에서 `voice` 를 읽어, 앞 요청에서 만든 목소리 전달(make_noeul_synthesize(voice=) · live_session(voice, lang))로 넘겨 주세요.\n- 값: `noeul` · `ko_assistant` · `ko_narrator`(Paseo `OPENAI_VOICES` 와 같은 이름). 칸이 없거나 모르는 값이면 지금처럼 `noeul`(옛 판 확장 그대로 동작).\n- 사용량은 지금처럼 종류 `openai` · OpenAI key 칸(응답 머리글 `X-Usage-Key` 도 같은 OpenAI key) — 바뀌지 않아야 합니다.\n- 시험: 창구 본문 voice 별로 읽기 함수에 그 목소리가 가는지, 없음·모르는 값은 노을인지.\n\n## 하지 않을 것\n- commit·빌드·설치는 리규형님 몫. 실제 확장으로 소리 확인은 새 판 설치 뒤.\n\n바꾼 파일과 확인한 것을 알려 주세요.",
+    "approval": "preapproved",
+    "approved_at": "2026-12-02T01:16:09.214Z"
+  },
+  "from": "peer_mail:PC:F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+  "received_at": "2026-12-02T01:16:29.793Z"
+}

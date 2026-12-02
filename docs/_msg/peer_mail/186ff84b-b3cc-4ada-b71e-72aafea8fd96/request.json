@@ -1,0 +1,26 @@
+{
+  "direction": "inbound",
+  "request_id": "186ff84b-b3cc-4ada-b71e-72aafea8fd96",
+  "envelope": {
+    "protocol": "peer_mail/1",
+    "type": "request",
+    "request_id": "186ff84b-b3cc-4ada-b71e-72aafea8fd96",
+    "attempt_id": "427fad49-8bcd-467e-8e25-5caf78d506a6",
+    "conversation_id": "87f7ec9f-8616-4864-9f73-43a18d4c2b77",
+    "sender_host": "PC",
+    "sender_root": "F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+    "sender_project": "Claude State Bar",
+    "recipient_host": "PC",
+    "recipient_root": "F:\\workspace\\EtcProject\\ElectronProject\\BluemingReadAloud",
+    "recipient_project": "BluemingReadAloud",
+    "intent": "change_request",
+    "header_version": 1,
+    "created_at": "2026-12-02T04:38:20.361Z",
+    "body_sha256": "559e0b1869bfeb000905b998d555514329d2f81bb82502966abfb140efa19ab7",
+    "body": "[요청] OpenAI 노을 사용량을 글자 수가 아니라 OpenAI 가 알려 주는 과금 초로 세 주세요 — 리규형님 12-02\n\n## 왜\n- 리규형님: \"OpenAI TTS 는 글자 수가 아니라 시간으로 과금된다. 사용량을 보는 목적이 과금 확인인데 글자 수로는 전혀 할 수 없다.\"\n- 공식(12-02 확인): GPT-Live 는 음성 세션을 초 단위로 매긴다 — Active 분당 0.05달러(Standby 0.02 는 WebRTC 대기에만, WebSocket 은 해당 없음). developers.openai.com/api/docs/pricing#live-session-duration · guides/voice-latency-cost?api=live \"Monitor actual usage\".\n- OpenAI 가 세션마다 session.usage.updated 와 session.closed 에 usage { seconds, active_seconds, paused_seconds } 를 싣는다. 누적값이라 새 값이 앞 값을 덮는다(더하지 말 것). session.close 를 보낸 뒤 session.closed 를 받아 그 최종값을 한 번 기록.\n- 견본 실측: 연결 26~31초 · 만든 소리 18~20초 · 과금 12~14초 — 연결 시간이나 소리 길이로 대신 셀 수 없다.\n\n## Paseo 가 바꾼 것(claude-state-bar, 오늘 deploy)\n- server/presentation/tts.ts liveRead: takeUsage/countBilled — session.usage.updated·session.closed 의 active_seconds(없으면 seconds)를 덮어 담고, session.closed 를 받으면 한 번 센다. session.closed 없이 끊기면(session.close 뒤 3초 타이머·onclose) 마지막으로 받은 값. 실패해 다시 시도한 세션도 센다(OpenAI 가 매기므로). 0 이면 안 적는다. 성공 길의 글자 세기(countUsage(\"openai\", text))는 없앴다.\n- 사용량 파일 새 칸 openaiSec(초) — months[month].openaiSec, keys[id].months[month].openaiSec. 글자 칸 openai 는 더 늘리지 않고 화면에서도 쓰지 않는다(리규형님 버튼 \"오늘부터 초로 새로 세기\" — 지난 글자 수는 초로 바꾸지 않음). 옛 값과 섞이지 않게 칸을 따로 둠.\n- 알약: \"gpt-live-1.1 12분 34초 · 약 $0.63\"(리규형님 버튼 \"시간과 금액 둘 다\", 무료분·빨강 없음). 시간 글: 1시간 넘으면 \"1시간 2분\", 그 밖 \"12분 34초\"·\"13초\". 값 = 초/60 × 0.05, 센트 둘째 자리 반올림.\n- Paseo 합계 파일 ~/.paseo/claude-state-bar/tts-usage-all.json 의 keys[id].counts·paseo·sources 에 openaiSec 칸이 생긴다. Paseo 는 이 앱 파일(tts-usage.json)·확장 보고 파일(tts-usage-extension.json)을 종류 목록대로 모으므로 이 앱이 openaiSec 칸을 쓰면 그대로 더해진다.\n\n## 이 앱에 바라는 것\n1. 노을 세션마다(직접 읽기·미리 듣기·확장 창구 /v1/tts/noeul·/stream 모두) 위와 같이 과금 초를 받아 openaiSec 칸에 키별로 센다. session.close 뒤 웹소켓을 닫기 전(지금 3초)에 오는 session.closed 를 받아야 한다. 실패·재시도 세션 포함, 0 은 안 적음.\n2. 노을 글자 세기(openai 칸)는 멈춘다. 지난 값은 지우지 않는다.\n3. 확장 창구로 연 세션의 초는 Paseo 합계에서 \"크롬 확장\" 몫으로 보이게 — 어디에 어떻게 쓸지는 Paseo 모으기(claude-state-bar server/presentation/tts.ts 의 두 앱 파일 읽는 부분)를 읽고 정해 주세요. 확장은 노을 글자 세기를 멈추기로 했다(같이 요청).\n4. 알약·사용량 창: OpenAI 목소리면 openaiSec 로 시간·값(위 형식). 이름표(지금 \"OpenAI\")는 그대로 둬도 됨 — 맞출지는 리규형님이 따로 정함.\n5. 시험 기대값도 맞춰 주세요. commit·빌드·설치는 하지 않음.",
+    "approval": "preapproved",
+    "approved_at": "2026-12-02T04:37:56.042Z"
+  },
+  "from": "peer_mail:PC:F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+  "received_at": "2026-12-02T04:38:29.133Z"
+}

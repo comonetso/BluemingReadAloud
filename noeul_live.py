@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 """GPT-Live 한국어 목소리 노을(noeul)로 글 한 조각을 읽혀 소리를 받는다 — 크롬 확장 대신 읽어 주는 길(2026-11-18).
 
-왜: 세 읽기 앱(Paseo·이 앱·크롬 확장)의 OpenAI 읽기 목소리는 노을 하나다(11-17 리규형님). 노을은 라이브 모델(gpt-live-1)
-전용이라 웹소켓으로 붙어야 하는데, 라이브 웹소켓은 키를 Authorization 머리글로만 받고 브라우저는 웹소켓에 머리글을 못 붙인다
+왜: 세 읽기 앱(Paseo·이 앱·크롬 확장)의 OpenAI 읽기 목소리는 노을 하나였고(11-17 리규형님), 12-02 부터 노을·비서형·낭독형 셋
+(비서형·낭독형 = 설명 글로 만든 목소리, CUSTOM_VOICES). 노을은 라이브 모델(12-02 부터 gpt-live-1.1) 전용이라 웹소켓으로 붙어야 하는데, 라이브 웹소켓은 키를 Authorization 머리글로만 받고 브라우저는 웹소켓에 머리글을 못 붙인다
 (크롬 확장 대화 11-18 실측). 그래서 확장이 글을 127.0.0.1:51888 POST /v1/tts/noeul 로 보내면 이 앱이 대신 노을로 읽어 WAV 를
 돌려준다(리규형님 11-18 버튼 "확장의 노을은 읽기 앱에 맡긴다", 요청 peer_mail 91cd11f0).
-앱 직접 읽기는 sink 로 PCM 을 오는 대로 넘긴다. 확장 창구는 예전처럼 완성 WAV 를 받으며 여기서 사용량을 세지 않는다.
+앱 직접 읽기는 sink 로 PCM 을 오는 대로 넘긴다. 확장 창구는 예전처럼 완성 WAV 를 받는다.
+사용량(12-02 요청 186ff84b): 글자 수가 아니라 OpenAI 가 세션마다 알려 주는 과금 초 — read_noeul(on_billed=) 가 연결마다 한 번
+  알리고(_close_session), 앱이 직접 읽기·미리 듣기는 이 앱 기록에, 확장 창구는 확장 기록 파일의 이 앱 칸에 적는다(whisperer.py).
 
 순서·지시문·값 = Paseo 상태바 플러그인 server/presentation/tts.ts 의 liveRead (11-18 판 — 리규형님 버튼 "Paseo 최신 방식"):
-  1) 연결되면 session.start(instructions = 낭독 정책만, 목소리 noeul, PCM 24kHz)
+  1) 연결되면 session.start(instructions = 낭독 정책만, 목소리 noeul, PCM 24kHz — 만든 목소리면 목소리 {"id"}·
+     지시문 앞에 그 목소리 설명, live_session)
   2) session.started 를 받으면 입력 쪽 무음을 0.1초마다 session.input_audio.append(안 보내면 말을 시작하지 않는다 — 11-17),
      읽을 글은 session.instructions.append 로 "정확히 그대로 읽어라"와 함께 한 번(11-17 판의 시작 input·commentary 는
      노을이 지시문까지 읽고 독백을 덧붙여 11-18 에 바뀌었다)
@@ -50,8 +53,38 @@ from array import array
 from urllib.parse import urlsplit
 
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
-LIVE_MODEL = "gpt-live-1"
+# 2026-12-02 gpt-live-1 → gpt-live-1.1(Claude State Bar 사전 승인 요청 2d72423f — Paseo 가 먼저 올림, 같은 주소·같은 값
+# 분당 0.05달러, 리규형님 "1.1 이 1.0 보다 조금 나은 듯"). 1.1 에도 한국어 기본 목소리는 노을 하나(햇살·한울은 API 미공개)
+LIVE_MODEL = "gpt-live-1.1"
 LIVE_VOICE = "noeul"
+# 설명 글로 만든 한국어 여성 목소리 둘(12-02 리규형님이 견본을 듣고 고름 — Paseo server/presentation/tts.ts OPENAI_CUSTOM_VOICES).
+# OpenAI 조직(블루밍)에 저장돼 있어 그 조직 key 로만 부를 수 있다(이 앱 인증 창 OpenAI 키 = Paseo 데몬 키, sha256 앞 d815a191 — 12-02 대조).
+# 세션엔 voice={"id": …} 로 넘기고, 만들 때 쓴 설명을 낭독 지시문 앞에 공백 하나 두고 붙인다
+# (공식 https://developers.openai.com/api/docs/guides/custom-voices "Listen to the voice in GPT-Live").
+# 설명은 만든 스크립트(Paseo 쪽 docs records-261202/gptlive11/make_voices.mjs)와 글자까지 같아야 한다.
+CUSTOM_VOICES = {
+    "ko_assistant": {   # 화면 이름 "비서형"
+        "id": "voice_6b0f5ff723ec8191ab66dcc2ee23aa09",
+        "prompt": "An adult woman in her late 20s, a native Korean speaker from Seoul, speaking standard Seoul Korean with "
+                  "natural native intonation and no foreign accent. A soft, calm and friendly voice of a polite Korean office "
+                  "assistant using honorific speech. Mid-high pitch, light and clear timbre, smooth texture, gentle vocal "
+                  "effort, natural conversational pace. Clearly feminine presentation.",
+    },
+    "ko_narrator": {    # 화면 이름 "낭독형"
+        "id": "voice_6b0f6007983881918e6fc6b892a09c6f",
+        "prompt": "A woman in her mid 30s who is a native speaker of standard Seoul Korean, with precise Korean consonants and "
+                  "natural Korean sentence melody, no foreign accent. A warm, gentle Korean audiobook narrator voice. Mid-low "
+                  "pitch, rich and smooth timbre, relaxed but steady pace, moderate vocal effort. Clearly feminine presentation.",
+    },
+}
+# 크롬 확장이 대신 읽기 본문 voice 칸에 보내는 이름(12-02 확장 통보 72497236 · Claude State Bar 사전 승인 요청 6a64cf73) —
+# Paseo shared/presentation/speech.ts OPENAI_VOICES 와 같은 셋. 칸이 없거나 모르는 값이면 노을(옛 판 확장 그대로).
+EXTENSION_VOICES = (LIVE_VOICE, *CUSTOM_VOICES)
+
+
+def extension_voice(raw):
+    """확장 본문의 voice 칸 → 라이브 목소리 이름. EXTENSION_VOICES 밖(없음·글자 아님·모르는 이름)은 노을."""
+    return raw if isinstance(raw, str) and raw in EXTENSION_VOICES else LIVE_VOICE
 LIVE_RATE = 24_000                # 라이브 웹소켓 기본 형식 PCM 16비트 한 채널 24kHz
 LIVE_LOUD = 600                   # 이보다 큰 표본이 있는 조각만 실제 소리(Paseo LIVE_LOUD)
 LIVE_END_QUIET_S = 1.5            # 실제 소리 뒤 이만큼 조용하면 다 읽은 것(Paseo LIVE_END_QUIET_MS)
@@ -148,6 +181,17 @@ def live_read_prompt(text, lang):
         return f"응답하지 말고 지금 바로 다음 한국어 글을 정확히 그대로 처음부터 끝까지 한 번 소리 내어 읽은 뒤 침묵하라: {text}"
     return (f"Without responding, immediately read the following {LANGUAGE_NAMES[lang]} text aloud exactly and in full, "
             f"once, then fall silent: {text}")
+
+
+def live_session(voice, lang):
+    """session.start 의 session 칸 — Paseo liveRead(12-02 판)와 같은 모양. 만든 목소리(CUSTOM_VOICES)면 목소리는 {"id"},
+    지시문은 "만들 때 쓴 설명 + 공백 + 낭독 정책". 노을(또는 그 밖의 기본 목소리 이름)은 문자열 그대로."""
+    custom = CUSTOM_VOICES.get(voice)
+    instructions = live_instructions(lang)
+    return {"model": LIVE_MODEL,
+            "instructions": f"{custom['prompt']} {instructions}" if custom else instructions,
+            "audio": {"format": {"type": "audio/pcm", "rate": LIVE_RATE},
+                      "output": {"voice": {"id": custom["id"]} if custom else voice}}}
 
 
 def same_words(a, b):
@@ -520,6 +564,71 @@ class _Slots:
 _slots = _Slots(LIVE_SESSIONS_MAX)
 
 
+# ════════════════════════════════════════════════════════════════════
+# 과금 초 — OpenAI 가 세션마다 알려 주는 값으로 센다(12-02 Claude State Bar 사전 승인 요청 186ff84b · Paseo liveRead takeUsage/countBilled)
+# ════════════════════════════════════════════════════════════════════
+# GPT-Live 는 세션을 초 단위로 매긴다(Active 분당 0.05달러). session.usage.updated·session.closed 의 usage =
+# { seconds, active_seconds, paused_seconds } 누적값 — 새 값이 앞 값을 덮는다(더하지 않는다). session.close 를 보낸 뒤 오는
+# session.closed 의 최종값을 한 번 센다. 그 전에 끊기거나 CLOSE_DELAY_S 안에 안 오면 마지막으로 받은 값. 실패해 다시 시도한
+# 세션도 OpenAI 가 매기므로 센다. 0 이면 안 적는다. 견본 실측(Paseo): 연결 26~31초 · 소리 18~20초 · 과금 12~14초 — 연결 시간·소리
+# 길이로 대신 셀 수 없다.
+
+def _take_usage(event, billed):
+    """이벤트의 usage 를 billed{"sec","final"} 에 덮어 담는다 — active_seconds, 없으면 seconds(Paseo takeUsage)."""
+    usage = event.get("usage")
+    if isinstance(usage, dict):
+        value = usage.get("active_seconds")
+        if value is None:
+            value = usage.get("seconds")
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value \
+                and value != float("inf") and value >= 0:
+            billed["sec"] = float(value)
+    if event.get("type") == "session.closed":
+        billed["final"] = True
+
+
+def _close_session(conn, clock, wait, billed, on_billed, log):
+    """session.close 를 보낸 뒤: wait 초 안에 session.closed(최종 과금 초)를 기다렸다가 웹소켓을 닫고, 받은 마지막 값을
+    on_billed(초)로 한 번 알린다. 소리를 다 넘긴 뒤라 읽기를 늦추지 않게 따로 돈다(_start_closer). 예외는 밖으로 내지 않는다."""
+    deadline = clock() + wait
+    try:
+        while not billed["final"]:
+            try:
+                raw = conn.recv(max(0.0, deadline - clock()))
+            except LiveClosed:
+                break
+            if raw is None:
+                if clock() >= deadline:
+                    break
+                continue
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                event = None
+            if isinstance(event, dict):
+                _take_usage(event, billed)
+            if clock() > deadline + 1.0:     # 닫는 중에 이벤트가 그치지 않아도 끝낸다(안전장치)
+                break
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        sec = billed["sec"]
+        if on_billed is not None and sec is not None and sec > 0:
+            try:
+                on_billed(sec)
+            except Exception as e:
+                log(f"[노을] 과금 초 기록 오류: {type(e).__name__}")
+
+
+def _start_closer(fn):
+    thread = threading.Thread(target=fn, name="noeul-close", daemon=True)
+    thread.start()
+
+
 class _Retry(Exception):
     """이번 시도를 버리고 새 연결로 다시(Paseo liveRead 의 { retry: true }). reason 은 기록용 문장."""
 
@@ -529,7 +638,8 @@ class _Retry(Exception):
 
 
 def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None, opener=LiveSocket,
-               clock=time.monotonic, close_delay=CLOSE_DELAY_S, cancelled=None, sink=None, priority=None):
+               clock=time.monotonic, close_delay=CLOSE_DELAY_S, cancelled=None, sink=None, priority=None,
+               on_billed=None, run_closer=_start_closer):
     """text 를 노을로 읽혀 앞뒤 무음을 자른 PCM(16비트·한 채널·24kHz) bytes 를 돌려준다. 실패는 NoeulError.
     text 는 다듬지 않는다(확장이 이미 읽기용으로 다듬은 글). cancelled() 가 참이 되면(확장이 요청을 끊음) 0.1초 안에
     라이브 연결을 닫고 NoeulError("cancelled"). opener·clock·close_delay 는 시험용.
@@ -537,7 +647,9 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
     sink(pcm) 를 주면 첫머리 확인 후 오는 대로 넘기고, 한 번 넘긴 뒤에는 재시도하지 않는다
     (Paseo server/presentation/tts.ts:341-347). sink 가 없으면 기존 완성 PCM 계약 그대로다.
     priority = 연결 자리 순서표 (group, index) — 작은 것부터 자리를 얻는다(_Slots). 없으면 온 순서.
-    OpenAI 가 키·IP 를 거절하면 다시 해도 같아서 바로 실패시킨다."""
+    OpenAI 가 키·IP 를 거절하면 다시 해도 같아서 바로 실패시킨다.
+    on_billed(초) = 연결(시도)마다 OpenAI 가 알려 준 과금 초를 한 번 알린다 — 실패·재시도 연결 포함, 0 은 안 알림(12-02 _close_session).
+    닫기 뒤 close_delay 초 동안 session.closed 를 기다리는 일은 run_closer(fn) 가 따로 돌린다(시험은 바로 부르는 것으로 바꾼다)."""
     if not key:
         raise NoeulError("no_key")
     log = log or (lambda msg: None)
@@ -568,7 +680,7 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
             reply_s = max(remain, 1.0) if last else LIVE_REPLY_S
             try:
                 return _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, deadline, reply_s,
-                                  checkable and not last, last, cancelled, sink)
+                                  checkable and not last, last, cancelled, sink, on_billed, run_closer)
             except _Retry as retry:
                 attempt += 1
                 log(f"[노을] 다시 시도 {attempt}/{LIVE_TRIES} — {retry.reason} · 원문 {len(text)}자")
@@ -576,7 +688,8 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
         _slots.release()
 
 
-def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, deadline, reply_s, check, last, cancelled, sink):
+def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, deadline, reply_s, check, last, cancelled, sink,
+               on_billed=None, run_closer=_start_closer):
     """한 번의 시도(Paseo liveRead). reply_s 안에 실제 소리가 없으면 다시 시도, check 면 받아쓴 글 첫머리를 원문과 견준다.
     다시 시도할 일이면 _Retry, 마지막 시도거나 끊겼으면 NoeulError."""
     begin = clock()
@@ -625,10 +738,9 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
     check_until = None     # 첫 소리 뒤 이 시각까지 받아쓴 글이 모자라면 견주지 않고 넘긴다
     next_pump = 0.0
     failure = None
+    billed = {"sec": None, "final": False}     # OpenAI 가 알려 준 과금 초(누적 — 덮어쓴다) · session.closed 를 받았나
     try:
-        send({"type": "session.start", "event_id": "start_1", "session": {
-            "model": LIVE_MODEL, "instructions": live_instructions(lang),
-            "audio": {"format": {"type": "audio/pcm", "rate": LIVE_RATE}, "output": {"voice": voice}}}})
+        send({"type": "session.start", "event_id": "start_1", "session": live_session(voice, lang)})
         while True:
             now = clock()
             if cancelled():
@@ -674,6 +786,8 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
             if not isinstance(event, dict):
                 continue
             kind = event.get("type")
+            if isinstance(event.get("usage"), dict) or kind == "session.closed":
+                _take_usage(event, billed)     # 과금 초(12-02) — session.usage.updated 는 읽는 중에도 온다
             if kind == "session.started":
                 started = True
                 next_pump = clock() + PUMP_S
@@ -729,12 +843,12 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
                 break
     finally:
         send({"type": "session.close", "event_id": "close_1"})
+        # 닫기 뒤 close_delay 초 안에 오는 session.closed(최종 과금 초)를 받고 닫는다 — 따로 돌아 읽기를 늦추지 않는다(12-02).
+        # 예전엔 그 시간 뒤 웹소켓만 닫았다(Timer). close_delay 0 = 이미 와 있는 것만 보고 바로 닫는다(시험)
         if close_delay > 0:
-            closer = threading.Timer(close_delay, conn.close)
-            closer.daemon = True
-            closer.start()
+            run_closer(lambda: _close_session(conn, clock, close_delay, billed, on_billed, log))
         else:
-            conn.close()
+            _close_session(conn, clock, 0.0, billed, on_billed, log)
     if failure:
         raise failure
     if first < 0:
@@ -756,8 +870,10 @@ def error_body(code, message=None):
                       ensure_ascii=False).encode("utf-8")
 
 
-def handle_extension_request(payload, cancelled=None, *, key_reader, log=None, reader=read_noeul):
-    """확장 본문 {"v":1,"text":"…","lang":"ko"} → (상태 번호, Content-Type, 본문 bytes, 더할 머리글 dict).
+def handle_extension_request(payload, cancelled=None, *, key_reader, log=None, reader=read_noeul, on_billed=None):
+    """확장 본문 {"v":1,"text":"…","lang":"ko","voice":"noeul"} → (상태 번호, Content-Type, 본문 bytes, 더할 머리글 dict).
+    voice = 노을·비서형·낭독형(extension_voice — 없거나 모르면 노을, 12-02 요청 6a64cf73).
+    on_billed(초, key) = 연결마다 과금 초(12-02 요청 186ff84b — 이 앱이 확장 몫 칸에 적는다. 실패·재시도 연결 포함).
     성공 = 200 audio/wav + X-Usage-Key(키별 사용량 칸 이름 12글자). 실패 = STATUS 번호 + {"ok":false,"code","error"}.
     cancelled() = 확장이 요청 연결을 닫았나(창구가 넘긴다) — 참이 되면 노을 연결을 닫는다.
     받는 창구 스레드(요청마다 하나)에서 불린다 — Tk 를 만지지 않는다."""
@@ -770,13 +886,15 @@ def handle_extension_request(payload, cancelled=None, *, key_reader, log=None, r
         return 400, "application/json", error_body("bad_request", "요청 본문이 올바르지 않습니다(text)"), {}
     if lang not in LANGUAGE_NAMES:
         return 400, "application/json", error_body("bad_request", "요청 본문이 올바르지 않습니다(lang)"), {}
+    voice = extension_voice(payload.get("voice"))
     key = key_reader()
     if not key:
         log("[노을] 크롬 확장 요청 실패: no_key")
         return 503, "application/json", error_body("no_key"), {}
     began = time.monotonic()
+    extra = {"on_billed": (lambda sec: on_billed(sec, key))} if on_billed is not None else {}
     try:
-        pcm = reader(text, key, lang, log=log, cancelled=cancelled)
+        pcm = reader(text, key, lang, voice=voice, log=log, cancelled=cancelled, **extra)
     except NoeulError as e:
         if e.code == "cancelled":
             log(f"[노을] 크롬 확장 요청 {len(text)}자 — 확장이 끊어 노을 연결을 닫음 "
@@ -787,8 +905,8 @@ def handle_extension_request(payload, cancelled=None, *, key_reader, log=None, r
     except Exception as e:     # 예상 못 한 오류도 확장엔 JSON 으로 — 종류 이름만 기록
         log(f"[노을] 크롬 확장 요청 {len(text)}자 실패: internal ({type(e).__name__})")
         return 500, "application/json", error_body("internal"), {}
-    log(f"[노을] 크롬 확장 요청 {len(text)}자 → 소리 {len(pcm) / (LIVE_RATE * 2):.1f}초 "
-        f"({time.monotonic() - began:.1f}초 걸림)")
+    log(f"[노을] 크롬 확장 요청 {len(text)}자{'' if voice == LIVE_VOICE else ' · ' + voice} → "
+        f"소리 {len(pcm) / (LIVE_RATE * 2):.1f}초 ({time.monotonic() - began:.1f}초 걸림)")
     return 200, "audio/wav", wav_from_pcm(pcm), {"X-Usage-Key": usage_key_id(key)}
 
 
@@ -800,7 +918,8 @@ def handle_extension_request(payload, cancelled=None, *, key_reader, log=None, r
 #   (11-18 15:21 설치본 기록: 76자 → 소리 11.8초, 17.5초 걸림). PC 앱은 문단 하나를 점점 큰 조각·8 동시·오는 대로 이어 튼다.
 # 길(tts_usage 창구가 부른다 — 맡기기는 Origin chrome-extension:// 만, 흘림·결과·취소는 Origin 이 없어도 id 로 받는다:
 #   확장 오디오 요소의 GET 엔 Origin 이 안 붙는다 — 정정 요청 46919744 실측. 다른 웹사이트 출처가 붙어 오면 거절):
-#   POST   /v1/tts/noeul/stream             {"v":1,"text","lang","rate"} → 200 {"ok":true,"id"} + X-Usage-Key. 받는 즉시 만들기 시작
+#   POST   /v1/tts/noeul/stream             {"v":1,"text","lang","rate"[,"voice"]} → 200 {"ok":true,"id"} + X-Usage-Key. 받는 즉시 만들기 시작
+#                                           (voice 12-02 — "noeul"·"ko_assistant"·"ko_narrator", 없거나 모르면 노을: extension_voice)
 #   GET    /v1/tts/noeul/stream/<id>        오디오 요소 — 200 audio/wav(길이 칸 0xFFFFFFFF, 48kHz·두 채널·16비트), 오는 대로.
 #                                           시작 전 모음(stream_start_sec)만큼 쌓이면 흘리기 시작(PC 앱 재생기와 같다). 한 id 한 번만
 #   GET    /v1/tts/noeul/stream/<id>/result {"ok":true,"done":true}=끝까지 흘림 · {"ok":true,"done":false}=아직 · {"ok":false,"code","error"}
@@ -901,7 +1020,8 @@ class ExtensionStreams:
         self._lock = threading.Lock()
 
     def create(self, payload):
-        """POST — 검사 규칙은 옛 길과 같고 rate 가 더 있다(계획용 재생 빠르기, 소리엔 넣지 않는다 — 없으면 1)."""
+        """POST — 검사 규칙은 옛 길과 같고 rate 가 더 있다(계획용 재생 빠르기, 소리엔 넣지 않는다 — 없으면 1).
+        voice = 노을·비서형·낭독형(extension_voice — 없거나 모르면 노을, 거절하지 않는다 · 12-02 요청 6a64cf73)."""
         if not isinstance(payload, dict) or type(payload.get("v")) is not int or payload.get("v") != 1:
             return 400, _refusal("bad_request", "요청 본문이 올바르지 않습니다(v)"), {}
         text = payload.get("text")
@@ -921,7 +1041,8 @@ class ExtensionStreams:
         job = _StreamJob(secrets.token_urlsafe(18), len(text), self._clock())
         try:
             job.audio = self._make_stream(key)(text, float(rate), cancelled=lambda: False, wake=job.wake.set,
-                                               lang=lang, group=new_group())
+                                               lang=lang, group=new_group(),
+                                               live_voice=extension_voice(payload.get("voice")))
         except Exception as e:
             self._log(f"[노을] 크롬 확장 흘림 맡기기 실패: internal ({type(e).__name__})")
             return 500, _refusal("internal"), {}

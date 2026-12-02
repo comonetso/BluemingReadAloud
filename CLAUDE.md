@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project
 
 **BluemingReadAloud** — a Windows tray app that reads selected text aloud with Google Cloud Text-to-Speech
-(or, since 2026-11-18, OpenAI's GPT-Live voice noeul — the reading provider is chosen in the auth dialog).
+(or, since 2026-11-18, OpenAI's GPT-Live — voices noeul, and since 2026-12-02 also ko_assistant "비서형" / ko_narrator
+"낭독형"; the reading provider is chosen in the auth dialog).
 It started as "Yeogiaen STT Typer" (speech-to-text + TTS). Speech-to-text has been removed; the app is TTS-only.
 The target behavior follows the Chrome extension `F:\workspace\EtcProject\ChromeExtentions\read-aloud-hrg`.
 
@@ -88,7 +89,14 @@ python -m PyInstaller BluemingReadAloud.spec --noconfirm
   to know when to switch Zephyr → WaveNet A. Counting = the Paseo rules (`server/presentation/tts.ts countUsage`): every
   successful request's sent `text` or `markup` length in code points (spaces, line breaks, pause tags included; a markup
   rejected with 400 is not counted, the plain retry is), preview included. Kind keys `chirp3hd` / `wavenet` (other voices:
-  type name lower-case). Month = Google billing month in US Pacific time (`billing_month` — DST rule written out, Windows
+  type name lower-case). **GPT-Live** (2026-12-02, Claude State Bar request peer_mail 186ff84b — billed by session time, so
+  characters say nothing about cost): kind `openaiSec` = the billed seconds OpenAI reports per session
+  (`session.usage.updated` / `session.closed` `usage.active_seconds`, else `seconds` — cumulative, the newest replaces; the
+  `session.closed` value after `session.close`, else the last one; retried connections count too; 0 is not written; kept with
+  up to 3 decimals). The old character kind `openai` (11-18 → 12-02) is no longer added to and is hidden on screen
+  (`HIDDEN_KINDS`), old values kept. Kind names = lower-case letters/digits **or exactly `openaiSec`** (`_KIND_RE` — it used
+  to be lower-case only, and one `openaiSec` cell made the whole record, this app's file or Paseo's `keys`, unreadable;
+  other upper-case names are still refused, the extension rule of 11-01). Month = Google billing month in US Pacific time (`billing_month` — DST rule written out, Windows
   Python has no tzdata; tests hold node `Intl` results). File `%APPDATA%\BluemingReadAloud\tts-usage.json`
   `{"v":1,"months":{"2026-11":{"chirp3hd":N,"wavenet":N}}}`, 13 months, temp file + rename — shared by the dev run and the
   installed app (same key). **Per-key cells** (2026-11-12, Claude State Bar request peer_mail bf23afd1 — Paseo counts per
@@ -124,7 +132,11 @@ python -m PyInstaller BluemingReadAloud.spec --noconfirm
   follows a left-click toggle too); the on/off state is saved as `usage_pill_visible`. Text = the selected voice kind's three-place total **for this app's
   key** (Key basis above) "Chirp 3 HD 917,476 / 1,000,000자" — no key shown on the pill —, red with chars over + dollars
   once over the free tier, " · Paseo 빠짐" when Paseo's file is not this month's or has no per-key counts
-  (`summary["paseo_known"]`, `tts_usage.pill_text`). Draggable (system drag threshold), the dropped spot is kept as
+  (`summary["paseo_known"]`, `tts_usage.pill_text`). **OpenAI voice** (2026-12-02, peer_mail 2d72423f · 186ff84b): the pill
+  and the usage window use the **OpenAI key's cell** (`_usage_summary` → `key_provider` / `key_tail`, `OPENAI_SHOWN_KINDS`)
+  and show billed time + money "OpenAI 12분 34초 · 약 $0.63" (`live_duration_text` / `live_cost_text` = Paseo
+  `liveDurationText` / `liveCostText`, rounding checked against node; no free tier, never red). Paseo's own pill shows the same
+  number with the label "gpt-live-1.1" — whether to match the label is the user's call. Draggable (system drag threshold), the dropped spot is kept as
   `usage_pill_position` and clamped into the work area (`pill_position`); a click opens `show_usage_dialog` **right above
   the pill**, right edges aligned, below it if there is no room (`popup_position` — user screenshot 2026-11-01; it used to
   open on another monitor). The settings-dialog button opens it centred on the settings dialog's monitor. Window built like
@@ -132,8 +144,13 @@ python -m PyInstaller BluemingReadAloud.spec --noconfirm
   once on "usage_changed" (this app counted / the receiver accepted), and every `USAGE_TICK_MS` = 5 s while the pill or the
   usage window is open (the usage window redraws only when its data changed). The receiver logs each rejection reason once
   per run (`[사용량] 크롬 확장 기록 거절: origin_missing|origin_other|json|source|months|size|path|…`).
-- **noeul_live.py** — the OpenAI GPT-Live voice **noeul** (2026-11-18 user decision: the three reading apps' OpenAI voice
-  is noeul only). Live model `gpt-live-1` over a websocket (`wss://api.openai.com/v1/live/sessions`, key in the
+- **noeul_live.py** — OpenAI GPT-Live reading. Voices (2026-12-02, Claude State Bar request peer_mail 2d72423f — Paseo did
+  it first, the user picked them from samples): **noeul** (`LIVE_VOICE`, the only built-in Korean voice) plus two voices made
+  from a description and stored in the OpenAI organisation, so only that organisation's key can use them (this app's OpenAI
+  key = the Paseo daemons' key, sha256 `d815a191…`, checked 12-02): `ko_assistant` "비서형" / `ko_narrator` "낭독형"
+  (`CUSTOM_VOICES` = id + the exact description). `live_session(voice, lang)`: a made voice is sent as `{"id": …}` and its
+  description + one space goes in front of the reading instructions (Paseo `OPENAI_CUSTOM_VOICES`). Until 12-02 it was noeul
+  only (11-18 user decision). Live model `gpt-live-1.1` (12-02; `gpt-live-1` before) over a websocket (`wss://api.openai.com/v1/live/sessions`, key in the
   Authorization header; `LiveSocket` = a minimal client on the standard library, no new package). Order, prompts and values
   follow the Paseo plugin's `server/presentation/tts.ts liveRead` (11-18 version): `session.start` → input silence every
   0.1 s → the text via `session.instructions.append`; end = 1.5 s quiet after real sound (0.3 s once the transcript covered
@@ -142,15 +159,24 @@ python -m PyInstaller BluemingReadAloud.spec --noconfirm
   (`LIVE_SESSIONS_MAX`). Billed per connected second ($0.05/min), so a cancelled request closes its connection within 0.1 s.
   Two users: `read_noeul(..., sink=)` for this app's own reading (PCM handed over as it arrives; no retry once something was
   handed over) and `handle_extension_request` for the Chrome extension route (`POST /v1/tts/noeul` on 127.0.0.1:51888 —
-  a browser cannot put a header on a websocket; peer_mail 91cd11f0 · 090a8be2; returns a whole WAV and is not counted here).
+  a browser cannot put a header on a websocket; peer_mail 91cd11f0 · 090a8be2; returns a whole WAV).
+  **Billed seconds** (2026-12-02, peer_mail 186ff84b): `read_noeul(on_billed=)` reports each connection's billed seconds once
+  (`_take_usage` / `_close_session`) — after `session.close` a separate thread (`run_closer`, default `_start_closer`)
+  waits up to `CLOSE_DELAY_S` = 3 s for `session.closed`, then closes the socket, so reading is not delayed (measured 12-02:
+  connection 5.7 s, sound 3.6 s, billed 4.0 s, `session.closed` 0.7 s after the read returned). This app's own reading and
+  preview → `openaiSec` in this app's file (`_count_noeul_seconds`); the extension routes → `ExtensionReports.add_relay_seconds`
+  = an own source `pc-app-noeul-relay` ("PC 앱 노을 대신 읽기") inside `tts-usage-extension.json`, which Paseo sums as the
+  "크롬 확장" share (`_count_relay_seconds`; the extension stopped counting noeul characters; the extension cannot use that
+  source name). **Voice field** (2026-12-02, peer_mail 6a64cf73 · extension notice 72497236): both routes read the body's
+  `voice` = `"noeul"` / `"ko_assistant"` / `"ko_narrator"` (`extension_voice`; missing or unknown → noeul, never refused).
   Key = the auth dialog's OpenAI key (`openai_api_key`) for both — **never Paseo's key file** (user decision 2026-11-18:
   do not read another repository's file; the extension was told, peer_mail 557092cb). Errors → `STATUS` / `MESSAGES`
   (`no_key` 503, `ip_not_authorized` 401, …). `check_openai_key` = `GET /v1/models` (free) on Save. Logs keep lengths only.
   **Streaming route for the extension** (2026-11-18, extension request peer_mail 20321079, pre-approved by the user there —
   the old route's first sound was 3–4× later than this app's: 76 chars → 17.5 s): `ExtensionStreams`.
-  `POST /v1/tts/noeul/stream` `{"v":1,"text","lang","rate"}` → `{"ok":true,"id"}` + `X-Usage-Key`, and the paragraph is
-  made at once with this app's play-as-it-arrives engine (`make_noeul_synthesize(key).stream(..., lang=, group=)`, no usage
-  callback — the extension counts). `GET …/stream/<id>` (audio element, `crossOrigin="anonymous"`) streams a WAV of unknown
+  `POST /v1/tts/noeul/stream` `{"v":1,"text","lang","rate","voice"}` → `{"ok":true,"id"}` + `X-Usage-Key`, and the paragraph
+  is made at once with this app's play-as-it-arrives engine (`make_noeul_synthesize(key, on_billed=).stream(..., lang=,
+  group=, live_voice=)` — billed seconds go to the extension share, see above). `GET …/stream/<id>` (audio element, `crossOrigin="anonymous"`) streams a WAV of unknown
   length (RIFF/data sizes 0xFFFFFFFF) at 48 kHz stereo once the start-gather (`stream_start_sec`) is in — Chrome starts after
   ~250 KB (extension measurement: 24 kHz mono = 5.2 s, 48 kHz stereo = 1.3 s), so `StreamWidener` doubles the rate
   (midpoints between samples, not plain repeats) and the channels. One GET per id; a closed connection cancels within ~0.2 s;
@@ -244,16 +270,18 @@ python -m PyInstaller BluemingReadAloud.spec --noconfirm
    **Voice / requests** (2026-10-28, Paseo `tts.ts`): default voice `ko-KR-Chirp3-HD-Zephyr` (was Callirrhoe; a saved
    voice is kept). Korean Chirp3-HD asks for pauses with markup first and falls back to plain text **only on HTTP 400**
    (auth, quota, timeout fail at once). LINEAR16 stays (the player writes samples itself; the plugin uses MP3).
-   **OpenAI noeul** (2026-11-18, reading provider `openai`): voice `tts_engine.NOEUL_VOICE` = `ko-KR-OpenAI-noeul` (a saved
-   name — language / type checks read ko-KR / OpenAI). A noeul paragraph is not cut at 2000 bytes
+   **OpenAI noeul** (2026-11-18, reading provider `openai`): voices `tts_engine.OPENAI_VOICES` = `ko-KR-OpenAI-noeul`
+   (`NOEUL_VOICE`, default) / `ko-KR-OpenAI-ko_assistant` / `ko-KR-OpenAI-ko_narrator` (2026-12-02; saved names — language /
+   type checks read ko-KR / OpenAI; `is_openai_voice` = type "OpenAI", `openai_live_voice` = the last part, passed as
+   `make_noeul_synthesize(voice=)`). A noeul paragraph is not cut at 2000 bytes
    (`split_paragraphs_for_reading(..., streaming=True)`); `make_noeul_synthesize(...).stream` plans its pieces once when the
    paragraph opens — `readaloud_text.stream_pieces_growing` (first piece ≤ 45 chars, cut at a comma, then growing pieces)
    and `stream_start_sec` (sound gathered before playing starts) — a port of Paseo `tts.ts:595-641` (checked against
    Paseo's own function via node: 506 inputs, 0 mismatches). Up to 8 connections per paragraph; PCM plays **as it
    arrives** (`GrowingAudio`: an empty read means "not yet", not "done" — the player used to treat an empty block as the
    end of a piece; `_StreamingStretcher` does not flush on a receive gap); moving / stopping cancels the open connections.
-   Usage = characters sent (Paseo `countUsage`), kind `openai`, in the OpenAI key's cell (`key_mark`); the pill and the
-   Google free-tier sums ignore that kind (`tts_usage.IGNORED_KINDS`). Works on this PC (measured 11-18 — an earlier
+   Usage = OpenAI's billed seconds per connection (2026-12-02, kind `openaiSec`, `on_billed` → `_count_noeul_seconds`, in
+   the OpenAI key's cell — see noeul_live.py above; 11-18 → 12-02 it was characters, kind `openai`). Works on this PC (measured 11-18 — an earlier
    guess that the PC was outside OpenAI's IP allow list was wrong). Implemented by Codex (2 turns) and reviewed by Claude
    (`docs/codex_rescue/261118_055840_*`).
    **Speed** (2026-10-24 list in the bottom bar; ranges from the Paseo plugin 2026-10-28): the step is chosen in the
@@ -308,7 +336,9 @@ python -m PyInstaller BluemingReadAloud.spec --noconfirm
   "Zephyr · Chirp 3 HD · 100만 자 30달러 (이번 달 PC 앱 12,345자)" (`tts_usage.voice_label`, this app's own count per kind).
   Preview text = Paseo `PREVIEW_TEXT.ko`, and the preview is counted.
   Only the chosen reading provider's voices are listed (2026-11-18 user decision): Google → the eight above, OpenAI →
-  noeul only (`_voices_for`). The last Google voice is kept (`tts_settings.google_voice`) for switching back; the list is
+  노을 · 비서형 · 낭독형 (2026-12-02, Paseo `FEATURED_OPENAI_VOICES` order; `_voices_for`), each with this month's billed time
+  "(이번 달 PC 앱 12분 34초)". Switching OpenAI → Google → OpenAI returns to noeul (Paseo remembers the last OpenAI voice —
+  not done here, needs a settings key). The last Google voice is kept (`tts_settings.google_voice`) for switching back; the list is
   refilled when the auth dialog (where the provider is chosen) closes.
   **Reading Usage window** (`show_usage_dialog`): billing month and its local start/end, then (2026-11-13) "Google key …ABCD"
   — the key whose share is counted (Key basis in tts_usage.py above) —, a row per kind — Paseo · PC app ·

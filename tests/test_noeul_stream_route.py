@@ -55,9 +55,10 @@ class FakeStreams:
         self.calls, self.audios = [], []
 
     def __call__(self, key):
-        def stream(text, rate, *, cancelled, wake, lang, group):
+        def stream(text, rate, *, cancelled, wake, lang, group, live_voice=None):
             audio = tts_engine.GrowingAudio(self.start_sec, cancelled=cancelled, wake=wake)
-            self.calls.append({"key": key, "text": text, "rate": rate, "lang": lang, "group": group})
+            self.calls.append({"key": key, "text": text, "rate": rate, "lang": lang, "group": group,
+                               "voice": live_voice})
             self.audios.append(audio)
             return audio
         return stream
@@ -260,6 +261,19 @@ class TestCreate(StreamsCase):
             self.assertEqual((status, answer["code"]), (400, "bad_request"), change)
             self.assertIn(field, answer["error"])
         self.assertEqual(self.fake.calls, [])
+
+    def test_voice_field_goes_to_stream(self):
+        # 12-02 요청 6a64cf73 — 확장 본문 voice 가 받는 대로 틀기에 라이브 목소리로 간다. 없음·모르는 값은 노을(거절 안 함)
+        cases = [("ko_assistant", "ko_assistant"), ("ko_narrator", "ko_narrator"), ("noeul", "noeul"),
+                 (None, "noeul"), ("haessal", "noeul"), (3, "noeul")]
+        for sent, want in cases:
+            payload = {"v": 1, "text": "안녕", "lang": "ko", "rate": 1}
+            if sent is not None:
+                payload["voice"] = sent
+            status, answer, headers = self.streams.create(payload)
+            self.assertEqual(status, 200, sent)
+            self.assertEqual(self.fake.calls[-1]["voice"], want, sent)
+            self.assertEqual(headers, {"X-Usage-Key": noeul_live.usage_key_id(KEY)}, sent)   # 사용량 key 는 그대로
 
     def test_no_key(self):
         self.key = ""

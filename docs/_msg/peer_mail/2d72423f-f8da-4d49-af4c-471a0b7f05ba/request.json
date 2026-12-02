@@ -1,0 +1,26 @@
+{
+  "direction": "inbound",
+  "request_id": "2d72423f-f8da-4d49-af4c-471a0b7f05ba",
+  "envelope": {
+    "protocol": "peer_mail/1",
+    "type": "request",
+    "request_id": "2d72423f-f8da-4d49-af4c-471a0b7f05ba",
+    "attempt_id": "3b0b8269-ed30-4e36-8073-61550b1a4e39",
+    "conversation_id": "40ab1593-9da7-4981-bdd4-1e750b60c12f",
+    "sender_host": "PC",
+    "sender_root": "F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+    "sender_project": "Claude State Bar",
+    "recipient_host": "PC",
+    "recipient_root": "F:\\workspace\\EtcProject\\ElectronProject\\BluemingReadAloud",
+    "recipient_project": "BluemingReadAloud",
+    "intent": "change_request",
+    "header_version": 1,
+    "created_at": "2026-12-02T01:01:52.926Z",
+    "body_sha256": "009e22ea5e3a67554765f47147b2ea875604eaf2c23ed9d8c784958b4dfebc3d",
+    "body": "[요청] OpenAI 읽기(TTS) 목소리를 GPT-Live 1.1 노을·비서형·낭독형으로 맞추고, OpenAI 읽기 사용량을 세는지 점검해 주세요 — 리규형님 12-02 (Paseo 상태바 claude-state-bar 에서 먼저 적용·배포 끝)\n\n## 1. 목소리\n- 공식: GPT-Live 1.1(model id `gpt-live-1.1`) 이 나왔습니다. 목소리 표(https://developers.openai.com/api/docs/guides/live-conversations \"Voice options\")에 한국어 기본 목소리는 여전히 `noeul`(노을) 하나입니다. 햇살·한울은 1.1 에서도 없는 이름과 같은 forbidden \"Voice session access denied\"(API 미공개, 12-02 직접 호출).\n- Paseo 는 노을을 `gpt-live-1` → `gpt-live-1.1` 로 올렸고(같은 주소·같은 값 분당 $0.05, 리규형님 평가 \"1.1 이 1.0 보다 조금 나은 듯\"), 설명 글로 만든 한국어 여성 목소리 둘을 더했습니다. 리규형님이 견본을 직접 듣고 고르셨습니다.\n- 목록(이 순서, 기본값 노을): `noeul`(화면 이름 노을 또는 noeul) · `ko_assistant`(화면 이름 \"비서형\") · `ko_narrator`(화면 이름 \"낭독형\").\n- 만든 목소리 부르는 법(공식 https://developers.openai.com/api/docs/guides/custom-voices \"Listen to the voice in GPT-Live\"): 라이브 주소 `wss://api.openai.com/v1/live/sessions` 의 `session.start` 에서 `audio.output.voice = { \"id\": \"<목소리 id>\" }`(노을은 문자열 \"noeul\" 그대로), 그리고 `instructions` 맨 앞에 만들 때 쓴 설명 원문 + 공백 + 기존 낭독 지시.\n  - 비서형 `ko_assistant` id `voice_6b0f5ff723ec8191ab66dcc2ee23aa09`, 설명(글자 그대로):\n    An adult woman in her late 20s, a native Korean speaker from Seoul, speaking standard Seoul Korean with natural native intonation and no foreign accent. A soft, calm and friendly voice of a polite Korean office assistant using honorific speech. Mid-high pitch, light and clear timbre, smooth texture, gentle vocal effort, natural conversational pace. Clearly feminine presentation.\n  - 낭독형 `ko_narrator` id `voice_6b0f6007983881918e6fc6b892a09c6f`, 설명(글자 그대로):\n    A woman in her mid 30s who is a native speaker of standard Seoul Korean, with precise Korean consonants and natural Korean sentence melody, no foreign accent. A warm, gentle Korean audiobook narrator voice. Mid-low pitch, rich and smooth timbre, relaxed but steady pace, moderate vocal effort. Clearly feminine presentation.\n- 🔴 두 목소리는 OpenAI 조직(블루밍)에 저장돼 있어 그 조직 key 로만 부를 수 있습니다. Paseo 데몬들의 OpenAI key 와 같은 key 여야 합니다(sha256 앞 8자 `d815a191`, key 값은 여기 안 적음 — 작업 폴더 .env 등에서 지문으로 대조해 주세요).\n- 이 앱에 OpenAI 라이브 읽기(노을)가 아직 없다면 노을부터 붙여야 합니다. 그대로 따라 할 수 있는 Paseo 구현(같은 PC, 읽기만): `F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar\\paseo-plugins\\claude-state-bar\\server\\presentation\\tts.ts` 의 `OPENAI_LIVE_MODEL`·`OPENAI_CUSTOM_VOICES`·`requestOpenaiAudio`(session.start → session.started → `session.instructions.append` 로 \"정확히 그대로 읽어라 + 글\" → 입력 쪽 무음 PCM 24kHz 를 0.1초마다 `session.input_audio.append` 로 계속 보내야 말을 시작함 → `session.output_audio.delta` 모음 · 출력 끝 신호가 없어 소리 뒤 조용함으로 끝 판정). 단독 견본 스크립트: `F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar\\docs\\paseo-plugin-tools\\records-261202\\gptlive11\\gptlive.mjs`.\n- 들어 볼 견본(같은 글): `C:\\Users\\bluec\\AppData\\Local\\Temp\\gptlive11_saqu\\` 의 2(노을 1.1)·4(비서형)·5(낭독형)번 mp3.\n\n## 2. OpenAI 읽기 사용량 점검\n- 리규형님: \"OpenAI 쪽은 사용량을 세지 않는 것 같다 — 이것도 함께 보도록\".\n- 세 앱 같은 규칙(11-01 맞춤): 성공한 요청에 보낸 글의 코드 포인트 수 · 미국 태평양 결제 달 · key 마다 따로(sha256 앞 12자). Paseo 는 OpenAI 를 종류 `openai` 로 글자 수 세어 key 칸에 둡니다(라이브 요금은 초 단위지만 세기는 글자 수로 같게). 지금 PC `C:\\Users\\bluec\\.paseo\\claude-state-bar\\tts-usage-all.json` 의 `keys[\"d815a191c4d0\"].counts.openai` = 12월 817자.\n- 이 앱이 OpenAI 로 읽을 때 사용량을 세는지, 합계·알약·보고(PC 앱 로컬 창구 `POST http://127.0.0.1:51888/v1/tts-usage`)에 openai 몫이 빠지지 않는지 봐 주세요. 지금 고른 목소리가 OpenAI 면 OpenAI key 칸을 보여야 합니다.\n- 참고: Paseo 설정 화면도 OpenAI 목소리 줄이 Google key 칸을 읽어 늘 0자로 보이던 것을 찾아 지금 고치는 중입니다(서버 `speechUsageDisplayNow` 가 Chirp 3 HD key 하나만 고름).\n\n바꾼 파일과 남은 일(설치·배포는 리규형님 몫)을 알려 주세요.",
+    "approval": "preapproved",
+    "approved_at": "2026-12-02T01:01:26.787Z"
+  },
+  "from": "peer_mail:PC:F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+  "received_at": "2026-12-02T01:02:11.745Z"
+}

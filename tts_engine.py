@@ -117,6 +117,7 @@ __all__ = [
     "STATE_TICK", "DRAIN_SECONDS", "PRODUCER_JOIN_TIMEOUT", "RATE_MIN", "RATE_MAX", "VOLUME_MIN", "VOLUME_MAX",
     "RATE_STEPS", "DEFAULT_RATE_STEP", "normalize_rate_step", "rate_choices", "snap_rate", "format_rate",
     "TtsSession", "SegmentFailed", "make_google_synthesize", "make_noeul_synthesize", "GrowingAudio", "NOEUL_VOICE",
+    "OPENAI_VOICES", "is_openai_voice", "openai_live_voice",
     "sounddevice_stream_factory", "play_start_beep",
     "voice_lang_of", "voice_type_of", "clamp_rate", "clamp_volume", "is_silent_segment", "count_spoken_chars",
     "apply_gain", "pcm_from_linear16",
@@ -294,6 +295,19 @@ def apply_gain(block, gain):
 # 합성 요청에 넣는 속도 — 늘 1.0. 실제 속도는 재생할 때 _Stretcher 가 적용한다(모듈 설명 "속도 즉시 반영")
 SYNTH_RATE = 1.0
 NOEUL_VOICE = "ko-KR-OpenAI-noeul"  # 앱 저장용 이름: 기존 언어·종류 판정은 ko-KR / OpenAI 를 얻는다.
+# OpenAI(GPT-Live) 목소리 — Paseo shared/presentation/speech.ts FEATURED_OPENAI_VOICES 와 같은 셋·같은 차례, 기본값 노을
+# (12-02 Claude State Bar 사전 승인 요청 2d72423f). 저장 이름의 끝 칸이 라이브 목소리 이름(noeul_live.CUSTOM_VOICES 열쇠).
+OPENAI_VOICES = (NOEUL_VOICE, "ko-KR-OpenAI-ko_assistant", "ko-KR-OpenAI-ko_narrator")
+
+
+def is_openai_voice(voice_name):
+    """OpenAI 라이브로 읽는 목소리인가 — 종류 칸이 "OpenAI"(사용량 종류 openai 와 같은 기준)."""
+    return voice_type_of(voice_name) == "OpenAI"
+
+
+def openai_live_voice(voice_name):
+    """저장 이름 → 라이브 목소리 이름. "ko-KR-OpenAI-ko_assistant" → "ko_assistant". OpenAI 목소리가 아니면 노을."""
+    return str(voice_name).rsplit("-", 1)[-1] if is_openai_voice(voice_name) else "noeul"
 
 
 class GrowingAudio:
@@ -479,11 +493,16 @@ class _StreamingStretcher:
         return block, self.consumed() - before
 
 
-def make_noeul_synthesize(key, *, log=None, on_sent=None, reader=None):
-    """앱 직접 읽기 전용. 확장 창구에는 이 합성기/사용량 콜백을 연결하지 않는다."""
+def make_noeul_synthesize(key, *, voice=NOEUL_VOICE, log=None, on_sent=None, on_billed=None, reader=None):
+    """노을 합성기 — 앱 직접 읽기·미리 듣기, 그리고 확장 흘림 길(noeul_live.ExtensionStreams)이 같이 쓴다.
+    voice = 저장 이름(OPENAI_VOICES — 12-02 노을·비서형·낭독형). 확장 흘림 길은 넘기지 않아 노을(맡길 때 live_voice 로 바꾼다).
+    on_billed(초) = 연결마다 OpenAI 가 알려 준 과금 초(12-02 요청 186ff84b — 노을 사용량은 이것으로 센다).
+    on_sent(글) = 성공한 조각의 글 — 12-02 부터 앱은 넘기지 않는다(노을 글자 세기 멈춤). 시험·옛 호출을 위해 남김."""
     import noeul_live
     reader = reader or noeul_live.read_noeul
     log = log or (lambda msg: None)
+    own_voice = openai_live_voice(voice)   # 라이브 목소리 이름(noeul·ko_assistant·ko_narrator)
+    billed = {"on_billed": on_billed} if on_billed is not None else {}   # 없으면 옛 읽기 함수 그대로 부른다
 
     def sent(text):
         if on_sent is not None:
@@ -503,16 +522,19 @@ def make_noeul_synthesize(key, *, log=None, on_sent=None, reader=None):
     def synthesize(text, rate):
         import numpy as np
         try:
-            pcm = reader(text, key, "ko", log=log)
+            pcm = reader(text, key, "ko", voice=own_voice, log=log, **billed)
         except Exception as e:
             raise failure(e) from e
         sent(text)
         return np.frombuffer(pcm, dtype="<i2").copy()
 
-    def stream(text, plan_rate, *, cancelled, wake, lang="ko", group=None):
+    def stream(text, plan_rate, *, cancelled, wake, lang="ko", group=None, live_voice=None):
         # Paseo server/presentation/tts.ts:570-585, 610-641: 계획은 문단을 열 때 한 번만 한다.
         # lang·group = 크롬 확장 흘림 길(noeul_live.ExtensionStreams, 요청 20321079): 확장이 보낸 언어로 읽고, 연결 자리는
         # 순서표 (group, 조각 번호) 로 기다린다(먼저 맡긴 문단부터). group 이 없으면 예전처럼 온 순서.
+        # live_voice = 확장이 보낸 라이브 목소리 이름(12-02 요청 6a64cf73, noeul_live.extension_voice 가 거른 값).
+        # 없으면 이 합성기를 만들 때 정한 목소리.
+        voice_now = live_voice or own_voice
         pieces = readaloud_text.stream_pieces_growing(text, plan_rate)
         start_sec = readaloud_text.stream_start_sec(pieces[0], plan_rate) if pieces else 0
         audio = GrowingAudio(start_sec, cancelled=cancelled, wake=wake)
@@ -549,8 +571,8 @@ def make_noeul_synthesize(key, *, log=None, on_sent=None, reader=None):
                             return
                         index = next_piece
                         next_piece += 1
-                    extra = {} if group is None else {"priority": (group, index)}
-                    reader(pieces[index], key, lang, log=log, cancelled=lambda: audio.cancelled,
+                    extra = dict(billed) if group is None else {"priority": (group, index), **billed}
+                    reader(pieces[index], key, lang, voice=voice_now, log=log, cancelled=lambda: audio.cancelled,
                            sink=lambda pcm: receive(index, pcm), **extra)
                     sent(pieces[index])   # 성공한 연결만. 버린 재시도·실패는 reader 가 예외로 끝낸다.
                     with lock:

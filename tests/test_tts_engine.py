@@ -1400,6 +1400,7 @@ def _load_glue(ui_log):
 
     synth_texts = []   # 합성에 실제로 들어간 글(번역 시험용)
     counted = []       # 사용량 세기로 넘어간 (목소리, 글, 키 이름표)
+    billed = []        # 노을 과금 초로 넘어간 (초, 키 이름표)
 
     def make_synth(client, tts, voice_name, sample_rate=SR, log=None, on_sent=None):
         def synth(text, rate):
@@ -1440,6 +1441,9 @@ def _load_glue(ui_log):
         # 사용량 세기(2026-11-01): 진짜는 %APPDATA% 파일에 쓴다 — 시험에선 (목소리, 글)만 모은다
         "_counted": counted,
         "_count_tts_usage": lambda voice, sent, key_mark=None: counted.append((voice, sent, key_mark)),
+        # 노을 과금 초(12-02 요청 186ff84b) — (초, 키 이름표)만 모은다
+        "_billed": billed,
+        "_count_noeul_seconds": lambda sec, key_mark=None: billed.append((sec, key_mark)),
         "google_tts_key_mark": {"id": "c0b1947007b8", "tail": "1234"},   # 키별 칸(2026-11-12) — 가짜 키의 이름표
         # 따라 읽기 창(2026-10-28): 기본은 "모듈 없음" — 예전 흐름 그대로. 시험할 땐 테스트가 가짜를 넣는다
         "FollowDialog": None, "_follow_dialog": None, "_follow_dialog_open": False, "_follow_ask_seq": 0,

@@ -109,15 +109,19 @@ class Attempts:
         return conn.opener(url, headers, timeout)
 
 
-def run(*scripts, text=TEXT, key="sk-test", lang="ko", cancelled=None):
-    """scripts = 시도별 이벤트 목록. 돌려주는 conn = 첫 시도의 연결, attempts.conns = 시도마다."""
+def run(*scripts, text=TEXT, key="sk-test", lang="ko", cancelled=None, voice=None, **extra):
+    """scripts = 시도별 이벤트 목록. 돌려주는 conn = 첫 시도의 연결, attempts.conns = 시도마다. voice = 라이브 목소리(없으면 노을).
+    extra = read_noeul 에 그대로(on_billed·close_delay·run_closer — 12-02 과금 초 시험). close_delay 기본 0."""
     clock = FakeClock()
     attempts = Attempts(clock, scripts)
     logs = []
     kwargs = {"cancelled": (lambda: cancelled(clock.now))} if cancelled else {}
+    if voice:
+        kwargs["voice"] = voice
+    kwargs.update(extra)
+    kwargs.setdefault("close_delay", 0)
     try:
-        pcm = noeul_live.read_noeul(text, key, lang, log=logs.append, opener=attempts.opener, clock=clock,
-                                    close_delay=0, **kwargs)
+        pcm = noeul_live.read_noeul(text, key, lang, log=logs.append, opener=attempts.opener, clock=clock, **kwargs)
         err = None
     except noeul_live.NoeulError as e:
         pcm, err = None, e
@@ -148,7 +152,7 @@ class TestReadNoeul(unittest.TestCase):
         self.assertIn("session.instructions.append", types)
         self.assertLess(types.index("session.instructions.append"), types.index("session.input_audio.append"))
         start = conn.sent[0]["session"]
-        self.assertEqual(start["model"], "gpt-live-1")
+        self.assertEqual(start["model"], "gpt-live-1.1")     # 12-02 1.1 로 올림(Paseo 와 같게, 요청 2d72423f)
         self.assertEqual(start["audio"], {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "noeul"}})
         self.assertTrue(start["instructions"].startswith("너는 한국어 원문 낭독만 한다."))
         self.assertNotIn("input", start)        # 11-18 판: 읽을 글은 시작에 넣지 않는다
@@ -161,6 +165,68 @@ class TestReadNoeul(unittest.TestCase):
         self.assertEqual(conn.headers, {"Authorization": "Bearer sk-test"})
         self.assertEqual(conn.url, "wss://api.openai.com/v1/live/sessions")
         self.assertTrue(conn.closed)
+
+    def test_custom_voices_follow_paseo(self):
+        # 12-02 설명 글로 만든 목소리 둘(요청 2d72423f · Paseo tts.ts OPENAI_CUSTOM_VOICES) — 목소리는 {"id"},
+        # 지시문 = 만들 때 쓴 설명 + 공백 + 낭독 정책. 설명은 요청 본문 원문을 그대로 옮겨 글자까지 대조한다
+        assistant = ("An adult woman in her late 20s, a native Korean speaker from Seoul, speaking standard Seoul Korean with "
+                     "natural native intonation and no foreign accent. A soft, calm and friendly voice of a polite Korean "
+                     "office assistant using honorific speech. Mid-high pitch, light and clear timbre, smooth texture, gentle "
+                     "vocal effort, natural conversational pace. Clearly feminine presentation.")
+        narrator = ("A woman in her mid 30s who is a native speaker of standard Seoul Korean, with precise Korean consonants "
+                    "and natural Korean sentence melody, no foreign accent. A warm, gentle Korean audiobook narrator voice. "
+                    "Mid-low pitch, rich and smooth timbre, relaxed but steady pace, moderate vocal effort. Clearly feminine "
+                    "presentation.")
+        for voice, vid, prompt in (("ko_assistant", "voice_6b0f5ff723ec8191ab66dcc2ee23aa09", assistant),
+                                   ("ko_narrator", "voice_6b0f6007983881918e6fc6b892a09c6f", narrator)):
+            s = noeul_live.live_session(voice, "ko")
+            self.assertEqual(s["model"], "gpt-live-1.1")
+            self.assertEqual(s["audio"]["output"], {"voice": {"id": vid}})
+            self.assertEqual(s["instructions"], prompt + " " + noeul_live.live_instructions("ko"))
+        self.assertEqual(noeul_live.live_session("noeul", "ko")["instructions"], noeul_live.live_instructions("ko"))
+        # 실제 연결에도 그 목소리로 시작한다
+        pcm, conn, logs, err = run(BASE + [(2.45, said("안녕하세요 반갑습니다"))] + quiet_after(2.55, 5),
+                                   voice="ko_narrator")
+        self.assertIsNone(err)
+        self.assertEqual(conn.sent[0]["session"]["audio"]["output"], {"voice": {"id": "voice_6b0f6007983881918e6fc6b892a09c6f"}})
+
+    def test_billed_seconds_final_value_after_close(self):
+        # 12-02 요청 186ff84b(Paseo takeUsage/countBilled): usage 누적값은 덮어쓰고, session.close 뒤 오는 session.closed 의
+        # active_seconds 를 연결마다 한 번 알린다. 닫기 대기는 따로 도는 일(run_closer) — 시험은 바로 돌린다
+        billed = []
+        closed = {"type": "session.closed", "usage": {"seconds": 9.0, "active_seconds": 6.5, "paused_seconds": 0}}
+        script = BASE + [(2.45, said("안녕하세요 반갑습니다")),
+                         (2.5, {"type": "session.usage.updated", "usage": {"seconds": 3.0, "active_seconds": 2.0}})] \
+            + quiet_after(2.55, 3.5) + [(3.6, closed), (3.7, {"type": "session.usage.updated", "usage": {"active_seconds": 99}})]
+        pcm, conn, logs, err = run(script, on_billed=billed.append, close_delay=3.0, run_closer=lambda fn: fn())
+        self.assertIsNone(err)
+        self.assertEqual(pcm, QUIET * 2 + LOUD * 2 + QUIET * 2)     # 소리는 그대로(닫기 대기는 결과에 영향 없음)
+        self.assertEqual(billed, [6.5])                               # 최종값 한 번 — session.closed 뒤 것은 보지 않는다
+        self.assertEqual(conn.types()[-1], "session.close")
+        self.assertTrue(conn.closed)
+
+    def test_billed_seconds_without_closed_uses_last_value(self):
+        # session.closed 가 안 오면(닫기 대기 0 · 끊김) 마지막으로 받은 값. active_seconds 가 없으면 seconds
+        for usage, want in (({"active_seconds": 2.0}, [2.0]), ({"seconds": 4.0}, [4.0]),
+                            ({"active_seconds": None, "seconds": 1.5}, [1.5]), ({"active_seconds": 0}, []),
+                            ({"active_seconds": "3"}, []), ({}, [])):
+            billed = []
+            script = BASE + [(2.45, said("안녕하세요 반갑습니다")),
+                             (2.5, {"type": "session.usage.updated", "usage": usage})] + quiet_after(2.55, 5)
+            pcm, conn, logs, err = run(script, on_billed=billed.append)
+            self.assertIsNone(err, usage)
+            self.assertEqual(billed, want, usage)
+
+    def test_billed_seconds_counted_for_retried_session_too(self):
+        # 입을 열지 않아 다시 시도한 연결도 OpenAI 가 매기므로 센다 — 연결마다 한 번
+        billed = []
+        first = [(0.5, STARTED), (1.0, {"type": "session.usage.updated", "usage": {"active_seconds": 1.25}})]
+        second = BASE + [(2.45, said("안녕하세요 반갑습니다")),
+                         (2.5, {"type": "session.usage.updated", "usage": {"active_seconds": 2.0}})] + quiet_after(2.55, 5)
+        pcm, conn, logs, err = run(first, second, on_billed=billed.append)
+        self.assertIsNone(err)
+        self.assertEqual(len(run.attempts.conns), 2)
+        self.assertEqual(billed, [1.25, 2.0])
 
     def test_done_transcript_ends_after_short_quiet(self):
         # 받아쓴 글이 원문과 같아지면 0.3초 조용 → 끝. 결과 = 첫 소리 앞 두 조각 ~ 끝 소리 뒤 두 조각(Paseo slice(first-2, last+3))
@@ -397,12 +463,47 @@ class TestWavAndKey(unittest.TestCase):
 class TestHandleExtensionRequest(unittest.TestCase):
     def handle(self, payload, key="sk-k", reader=None, cancelled=None, log=None):
         self.calls = []
+        self.voices = []   # 읽기 함수가 받은 라이브 목소리(12-02 요청 6a64cf73)
 
-        def default_reader(text, key, lang, log=None, cancelled=None):
+        def default_reader(text, key, lang, voice=None, log=None, cancelled=None):
             self.calls.append((text, key, lang, cancelled))
+            self.voices.append(voice)
             return LOUD
         return noeul_live.handle_extension_request(payload, cancelled, key_reader=lambda: key,
                                                    reader=reader or default_reader, log=log)
+
+    def test_billed_seconds_passed_with_key(self):
+        # 12-02 요청 186ff84b — 확장 대신 연 연결의 과금 초를 (초, 키)로 알린다(이 앱이 확장 몫 칸에 적는다).
+        # on_billed 를 안 주면 읽기 함수에 넘기지 않는다(위 default_reader 는 그 인자를 모른다)
+        got = []
+
+        def reader(text, key, lang, voice=None, log=None, cancelled=None, on_billed=None):
+            on_billed(1.75)
+            on_billed(0.5)     # 재시도 연결이 있으면 연결마다 한 번씩 온다
+            return LOUD
+        status, ctype, body, headers = noeul_live.handle_extension_request(
+            {"v": 1, "text": "가"}, None, key_reader=lambda: "sk-relay", reader=reader,
+            on_billed=lambda sec, key: got.append((sec, key)))
+        self.assertEqual(status, 200)
+        self.assertEqual(got, [(1.75, "sk-relay"), (0.5, "sk-relay")])
+        self.assertEqual(headers, {"X-Usage-Key": noeul_live.usage_key_id("sk-relay")})
+        status, *_ = self.handle({"v": 1, "text": "가"})
+        self.assertEqual(status, 200)
+
+    def test_voice_field_goes_to_reader(self):
+        # 확장 본문 voice(노을·비서형·낭독형)가 읽기 함수로 간다. 없음·모르는 값·글자 아님은 노을(거절하지 않는다)
+        cases = [({"voice": "ko_assistant"}, "ko_assistant"), ({"voice": "ko_narrator"}, "ko_narrator"),
+                 ({"voice": "noeul"}, "noeul"), ({}, "noeul"), ({"voice": "haessal"}, "noeul"),
+                 ({"voice": None}, "noeul"), ({"voice": ["ko_assistant"]}, "noeul"), ({"voice": "KO_ASSISTANT"}, "noeul")]
+        for extra, want in cases:
+            payload = {"v": 1, "text": "가", "lang": "ko"}
+            payload.update(extra)
+            status, ctype, body, headers = self.handle(payload)
+            self.assertEqual(status, 200, extra)
+            self.assertEqual(self.voices, [want], extra)
+            # 사용량 칸은 목소리와 무관하게 같은 OpenAI key(종류 openai — 확장이 센다)
+            self.assertEqual(headers, {"X-Usage-Key": noeul_live.usage_key_id("sk-k")}, extra)
+        self.assertEqual(noeul_live.EXTENSION_VOICES, ("noeul", "ko_assistant", "ko_narrator"))
 
     def test_cancelled_is_passed_to_reader_and_reported(self):
         probe = lambda: False

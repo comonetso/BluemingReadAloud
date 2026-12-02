@@ -310,7 +310,7 @@ KOREAN_VOICES = [
     "ko-KR-Chirp3-HD-Leda",
     "ko-KR-Wavenet-A",
     "ko-KR-Wavenet-B",
-    tts_engine.NOEUL_VOICE,
+    *tts_engine.OPENAI_VOICES,   # 노을·비서형·낭독형(12-02 — Paseo FEATURED_OPENAI_VOICES). 목록엔 고른 공급자 것만(_voices_for)
 ]
 
 # 읽기 이번 달 사용량(2026-11-01, tts_usage.py). 개발 모드·설치본이 %APPDATA%\BluemingReadAloud 의 같은 파일에 센다
@@ -330,6 +330,24 @@ def _count_tts_usage(voice_name, sent, key_mark=None):
     key_mark = 그 요청을 보낸 클라이언트의 키 이름표(google_tts_key_mark) — 그 키 칸에도 같이 더한다(2026-11-12).
     더한 뒤 알약·사용량 창을 바로 고치라고 gui_queue 에 알린다."""
     tts_usage_counter.count(tts_usage.usage_kind(voice_name), sent, key=key_mark)
+    gui_queue.put("usage_changed")
+
+
+def _count_noeul_seconds(seconds, key_mark=None):
+    """이 앱이 직접 연 노을 세션(읽기·미리 듣기) 하나의 과금 초를 이번 달 openaiSec 칸에 더한다(12-02 Claude State Bar 사전 승인
+    요청 186ff84b — 노을은 글자가 아니라 OpenAI 가 알려 주는 초로 센다). key_mark = OpenAI 키 이름표. 닫기 스레드에서 불린다."""
+    tts_usage_counter.count("openaiSec", seconds, key=key_mark)
+    gui_queue.put("usage_changed")
+
+
+def _count_relay_seconds(seconds, key):
+    """확장 대신 연 노을 세션의 과금 초 → 확장 기록 파일의 이 앱 칸(Paseo 가 "크롬 확장" 몫으로 모은다 — 12-02 요청 186ff84b).
+    key = 그 세션에 쓴 OpenAI 키(값은 기록하지 않고 이름표만). 닫기 스레드에서 불린다 — Tk 를 만지지 않는다."""
+    try:
+        extension_usage_reports.add_relay_seconds(seconds, tts_usage.key_mark(key))
+    except Exception as e:
+        log_to_console(f"[사용량] 확장 대신 읽기 과금 초 기록 실패: {type(e).__name__}")
+        return
     gui_queue.put("usage_changed")
 
 # 프로그램 다중 실행 방지
@@ -498,12 +516,13 @@ def _format_hotkey(modifiers, key):
     return "+".join(parts) if parts else "(없음)"
 
 def _voice_provider(voice_name):
-    """목소리 → 읽기 공급자(노을이면 openai, 그 밖은 google)."""
-    return "openai" if voice_name == tts_engine.NOEUL_VOICE else "google"
+    """목소리 → 읽기 공급자(OpenAI 목소리 — 노을·비서형·낭독형 — 면 openai, 그 밖은 google)."""
+    return "openai" if tts_engine.is_openai_voice(voice_name) else "google"
 
 
 def _voices_for(provider):
-    """읽기 공급자의 목소리 목록(설정 창) — Google 은 KOREAN_VOICES 의 Google 목소리, OpenAI 는 노을(Paseo OPENAI_VOICES)."""
+    """읽기 공급자의 목소리 목록(설정 창) — Google 은 KOREAN_VOICES 의 Google 목소리, OpenAI 는 노을·비서형·낭독형
+    (Paseo FEATURED_OPENAI_VOICES, 12-02)."""
     return [v for v in KOREAN_VOICES if _voice_provider(v) == provider]
 
 
@@ -2821,9 +2840,12 @@ def show_tts_settings_dialog():
         options, current = [], ""
         voice_map.clear()
         for v_id in voice_ids:
-            used = None if usage_now is None else usage_now.get(tts_usage.usage_kind(v_id), 0)
+            kind = tts_usage.usage_kind(v_id)
+            if kind == "openai":
+                kind = "openaiSec"     # 노을·비서형·낭독형은 과금 초(12-02 요청 186ff84b)
+            used = None if usage_now is None else usage_now.get(kind, 0)
             display_str = tts_usage.voice_label(v_id, used, get_msg("voice_price"), get_msg("voice_usage"),
-                                              language=current_language)
+                                              language=current_language, time_text=get_msg("voice_usage_time"))
             if display_str in voice_map:   # 다른 언어의 같은 이름(en-US-Chirp3-HD-Zephyr 등)이 저장돼 있으면 구분
                 display_str = f"{display_str} [{v_id}]"
             options.append(display_str)
@@ -2861,8 +2883,8 @@ def show_tts_settings_dialog():
         preview = globals().get("tts_preview_session")
         if preview is not None:
             preview.stop()
-        if sel_voice_id == tts_engine.NOEUL_VOICE:
-            _start_noeul_preview(text, tts_speaking_rate)
+        if tts_engine.is_openai_voice(sel_voice_id):   # 노을·비서형·낭독형(12-02)
+            _start_noeul_preview(text, tts_speaking_rate, sel_voice_id)
             return
 
         def _preview():
@@ -3072,10 +3094,18 @@ def _usage_time_text(value):
 
 
 def _usage_counts_text(counts):
-    """{"chirp3hd": 12345, "wavenet": 0} → "Chirp 3 HD 12,345 · WaveNet 0" (늘 보이는 두 종류 + 값이 있는 다른 종류)."""
+    """{"chirp3hd": 12345, "wavenet": 0, "openaiSec": 754} → "Chirp 3 HD 12,345 · WaveNet 0 · OpenAI 12분 34초"
+    (늘 보이는 두 종류 + 값이 있는 다른 종류 — 12-02 부터 OpenAI 는 과금 초를 시간으로, 옛 글자 칸 openai 는 숨김)."""
     kinds = list(tts_usage.SHOWN_KINDS) + sorted(k for k in counts if k not in tts_usage.SHOWN_KINDS
-                                                 and k not in tts_usage.IGNORED_KINDS and counts.get(k))
-    return " · ".join(f"{tts_usage.KIND_NAME.get(k, k)} {tts_usage.group_digits(counts.get(k, 0))}" for k in kinds)
+                                                 and k not in tts_usage.HIDDEN_KINDS and counts.get(k))
+    return " · ".join(f"{tts_usage.KIND_NAME.get(k, k)} {_usage_amount_text(k, counts.get(k, 0))}" for k in kinds)
+
+
+def _usage_amount_text(kind, value):
+    """사용량 한 칸 글 — 과금 초 종류(openaiSec)는 "12분 34초", 그 밖은 글자 수 "12,345"(12-02)."""
+    if kind in tts_usage.TIME_KINDS:
+        return tts_usage.live_duration_text(value, current_language)
+    return tts_usage.group_digits(value)
 
 
 def _window_center(win):
@@ -3195,12 +3225,13 @@ def show_usage_dialog(anchor=None, near=None):
         month = tts_usage.billing_month()
         paseo, ext_rows, summary = _usage_summary(month)
         receiver_port = usage_receiver.port if usage_receiver is not None and usage_receiver.running else None
-        key_tail = google_tts_key_mark["tail"] if summary["key_id"] else None
+        key_tail = summary["key_tail"] if summary["key_id"] else None   # 지금 목소리의 공급자 키(12-02 — OpenAI 면 OpenAI 키)
         return month, paseo, ext_rows, summary, receiver_port, key_tail
 
     def fill(data):
         month, paseo, ext_rows, summary, receiver_port, key_tail = data
         key_id = summary["key_id"]
+        openai_basis = summary.get("key_provider") == "openai"   # OpenAI 목소리 → OpenAI 키 칸(12-02)
         for child in body.winfo_children():
             child.destroy()
         columns = 7
@@ -3216,7 +3247,8 @@ def show_usage_dialog(anchor=None, near=None):
         if key_id:
             # 어느 키 몫인지 — 키 끝 네 자리는 이 창에만(2026-11-13 리규형님 버튼 "사용량 창에만"; 알약은 그대로)
             row += 1
-            ttk.Label(body, text=get_msg("usage_key_basis").format(key_tail)).grid(
+            basis = "usage_key_basis_openai" if openai_basis else "usage_key_basis"
+            ttk.Label(body, text=get_msg(basis).format(key_tail)).grid(
                 row=row, column=0, columnspan=columns, sticky="w", pady=(2, 12))
 
         row += 1
@@ -3228,7 +3260,10 @@ def show_usage_dialog(anchor=None, near=None):
         for k in summary["kinds"]:
             row += 1
             name = k["name"] + (f" ({get_msg('voice_price').format(k['price'])})" if k["price"] else "")
-            if k["free"] is None:
+            amount = lambda v, kind=k["kind"]: _usage_amount_text(kind, v)   # 과금 초 줄은 시간 글(12-02)
+            if k["kind"] in tts_usage.TIME_KINDS:
+                left, style = get_msg("usage_time_cost").format(tts_usage.live_cost_text(k["total"])), None
+            elif k["free"] is None:
                 left, style = "—", None
             elif k["over"]:
                 cost = f"{k['cost']:.2f}" if k["cost"] is not None else "?"
@@ -3236,10 +3271,10 @@ def show_usage_dialog(anchor=None, near=None):
             else:
                 left, style = get_msg("usage_left").format(tts_usage.group_digits(k["left"])), "success"
             cells = (name,
-                     "—" if k["paseo"] is None else tts_usage.group_digits(k["paseo"]),
-                     tts_usage.group_digits(k["app"]),
-                     "—" if k["extension"] is None else tts_usage.group_digits(k["extension"]),
-                     tts_usage.group_digits(k["total"]),
+                     "—" if k["paseo"] is None else amount(k["paseo"]),
+                     amount(k["app"]),
+                     "—" if k["extension"] is None else amount(k["extension"]),
+                     amount(k["total"]),
                      "—" if k["free"] is None else tts_usage.group_digits(k["free"]),
                      left)
             for col, text in enumerate(cells):
@@ -3298,7 +3333,8 @@ def show_usage_dialog(anchor=None, near=None):
             row += 1
             ttk.Label(body, text=text).grid(row=row, column=0, columnspan=columns, sticky="w", pady=1)
         row += 1
-        ttk.Label(body, text=get_msg("usage_note"), wraplength=640, justify="left").grid(
+        ttk.Label(body, text=get_msg("usage_note_openai" if openai_basis else "usage_note"), wraplength=640,
+                  justify="left").grid(
             row=row, column=0, columnspan=columns, sticky="w", pady=(12, 0))
 
         row += 1
@@ -3356,16 +3392,20 @@ def setup_usage_receiver():
 
     def on_noeul(payload, cancelled):
         # 크롬 확장 대신 노을로 읽기(2026-11-18) — 창구 스레드(요청마다 하나)에서 불린다. Tk 를 만지지 않는다.
-        # 키 = 인증 창의 OpenAI 키(요청마다 지금 값 — 인증 창에서 바꾸면 바로 따른다). 사용량은 이 앱이 세지 않는다 — 확장이 센다.
+        # 키 = 인증 창의 OpenAI 키(요청마다 지금 값 — 인증 창에서 바꾸면 바로 따른다). 사용량 = 과금 초를 이 앱이 확장 몫 칸에
+        # (12-02 — 그 전엔 확장이 글자 수를 셌다).
         # cancelled() = 확장이 요청을 끊었나 — 참이면 라이브 연결을 닫는다(멈춤·건너뛰기, 과금 줄이기)
+        # 12-02 부터 과금 초를 확장 몫 칸에 적는다(요청 186ff84b — Paseo 가 "크롬 확장" 몫으로 모은다)
         return noeul_live.handle_extension_request(payload, cancelled, key_reader=lambda: openai_api_key,
-                                                   log=log_to_console)
+                                                   log=log_to_console, on_billed=_count_relay_seconds)
 
     # 크롬 확장 흘려받기 노을(2026-11-18 확장 요청 20321079) — 문단을 맡기면 이 앱 직접 읽기와 같은 받는 대로 틀기로 만들고
-    # 오디오 요소에 오는 대로 흘린다. 키는 맡길 때마다 인증 창의 지금 값, 사용량은 이 앱이 세지 않는다(on_sent 없음 — 확장이 센다)
+    # 오디오 요소에 오는 대로 흘린다. 키는 맡길 때마다 인증 창의 지금 값, 사용량은 과금 초를 이 앱이 확장 몫 칸에(12-02)
+    # 과금 초(12-02 요청 186ff84b)는 확장 몫 칸에 — 맡긴 키 그대로(make_stream 의 key)
     noeul_streams = noeul_live.ExtensionStreams(
         key_reader=lambda: openai_api_key, log=log_to_console,
-        make_stream=lambda key: tts_engine.make_noeul_synthesize(key, log=log_to_console).stream)
+        make_stream=lambda key: tts_engine.make_noeul_synthesize(
+            key, log=log_to_console, on_billed=lambda sec: _count_relay_seconds(sec, key)).stream)
 
     usage_receiver = tts_usage.UsageReceiver(extension_usage_reports, on_report=on_report, log=log_to_console,
                                              on_reject=on_reject, noeul=on_noeul, noeul_stream=noeul_streams)
@@ -3377,17 +3417,28 @@ def setup_usage_receiver():
 # 트레이 왼쪽 클릭 = 켜고 끄기(켬 상태 저장) · 끌어 옮긴 자리 저장 · 누르면 show_usage_dialog.
 # 글 = 지금 고른 목소리 종류의 세 곳 합계 "Chirp 3 HD 18,944 / 1,000,000자"(넘으면 빨강 + 넘친 글자·달러).
 # 2026-11-13 부터 이 앱이 쓰는 키 몫만(_usage_summary) — 키 끝 네 자리는 사용량 창에만 보인다.
+# 12-02 부터 OpenAI 목소리(노을·비서형·낭독형)를 고르면 OpenAI 키 몫 "OpenAI 817자"(글자 값·무료분이 없어 plain 글).
 # 새로 고치는 때: 이 앱이 셀 때·확장 값을 받을 때 바로("usage_changed"), 그리고 떠 있는 동안 USAGE_TICK_MS 마다(Paseo 파일).
 
 def _usage_summary(month):
     """알약·사용량 창이 같이 쓰는 합계 → (Paseo 읽은 결과, 확장 설치별 줄, 합계).
     이 앱에 키가 있으면 그 키 몫만(2026-11-13 리규형님 버튼 "이 앱이 쓰는 키 몫만" — Paseo 를 다른 키로 옮긴 뒤 키 구분 없는
-    합계가 무료분을 넘긴 것처럼 보였다). 키가 없으면(인증 창에 키를 안 넣음) 예전처럼 키 구분 없이."""
-    key = google_tts_key_mark
+    합계가 무료분을 넘긴 것처럼 보였다). 키가 없으면(인증 창에 키를 안 넣음) 예전처럼 키 구분 없이.
+    어느 키냐(12-02 Claude State Bar 사전 승인 요청 2d72423f): 지금 고른 목소리가 OpenAI(노을·비서형·낭독형)면 인증 창의
+    OpenAI 키 칸, 아니면 Google TTS 키 칸 — 노을을 골라도 Google 키 칸을 읽어 알약이 늘 0자였다. 합계에 key_provider
+    ("openai"/"google")·key_tail(키 끝 네 자리 — 사용량 창에만 보인다)을 더해 돌려준다."""
+    if tts_engine.is_openai_voice(tts_voice_name):
+        provider, shown = "openai", tts_usage.OPENAI_SHOWN_KINDS
+        key = tts_usage.key_mark(openai_api_key) if openai_api_key else None
+    else:
+        provider, shown = "google", tts_usage.SHOWN_KINDS
+        key = google_tts_key_mark
     paseo = tts_usage.read_paseo_usage(month)
     ext_rows = extension_usage_reports.month_by_source(month)
     summary = tts_usage.summarize(tts_usage_counter.month_counts(month, key=key), paseo, ext_rows, month,
-                                  key_id=key["id"] if key else None)
+                                  key_id=key["id"] if key else None, shown=shown)
+    summary["key_provider"] = provider
+    summary["key_tail"] = key["tail"] if key else None
     return paseo, ext_rows, summary
 
 
@@ -3395,9 +3446,12 @@ def _usage_pill_text():
     """지금 고른 목소리 종류의 이 앱 키 몫(세 곳) → (알약 글, 무료분 넘음)."""
     month = tts_usage.billing_month()
     _paseo, _ext_rows, summary = _usage_summary(month)
-    row = tts_usage.pill_row(summary, tts_usage.usage_kind(tts_voice_name))
-    texts = {k: get_msg("pill_" + k) for k in ("under", "over", "plain", "no_paseo")}
-    return tts_usage.pill_text(row, summary["paseo_known"], texts)
+    kind = tts_usage.usage_kind(tts_voice_name)
+    if kind == "openai":
+        kind = "openaiSec"     # 노을은 과금 초로 센다(12-02 요청 186ff84b) — 옛 글자 칸은 보이지 않는다
+    row = tts_usage.pill_row(summary, kind)
+    texts = {k: get_msg("pill_" + k) for k in ("under", "over", "plain", "no_paseo", "time")}
+    return tts_usage.pill_text(row, summary["paseo_known"], texts, language=current_language)
 
 
 def _usage_dialog_open():
@@ -3742,16 +3796,18 @@ def _make_tts_event_handler(box):
         gui_queue.put(("tts_event", session, kind, data))
     return on_event
 
-def _start_noeul_preview(text, rate):
-    """(Tk 메인) 하단 바·형광펜 없는 노을 미리 듣기. 실패 알림만 gui_queue 를 거친다."""
+def _start_noeul_preview(text, rate, voice=None):
+    """(Tk 메인) 하단 바·형광펜 없는 OpenAI 라이브 미리 듣기. 실패 알림만 gui_queue 를 거친다.
+    voice = 설정 창에서 고른 OpenAI 목소리(노을·비서형·낭독형, 12-02). 없으면 노을."""
     import noeul_live
     import tts_usage as usage
     global tts_preview_session
+    voice = voice or tts_engine.NOEUL_VOICE
     key = openai_api_key   # 인증 창의 OpenAI 키(2026-11-18)
     mark = usage.key_mark(key) if key else None
-    synthesize = tts_engine.make_noeul_synthesize(
-        key, log=log_to_console,
-        on_sent=lambda sent: _count_tts_usage(tts_engine.NOEUL_VOICE, sent, mark))
+    synthesize = tts_engine.make_noeul_synthesize(   # 사용량 = 과금 초(12-02 요청 186ff84b)
+        key, voice=voice, log=log_to_console,
+        on_billed=lambda sec: _count_noeul_seconds(sec, mark))
     previous = tts_preview_session
     if previous is not None:
         previous.stop()
@@ -3791,7 +3847,7 @@ def speak_text(text, hl_area=None):
         log_to_console("[TTS] 텍스트 없음")
         return
 
-    is_noeul = tts_voice_name == tts_engine.NOEUL_VOICE
+    is_noeul = tts_engine.is_openai_voice(tts_voice_name)   # OpenAI 라이브(노을·비서형·낭독형 — 12-02)
     if not is_noeul and (not google_tts_client or not google_tts):
         log_to_console("[TTS] 초기화 안됨")
         return
@@ -3831,9 +3887,10 @@ def speak_text(text, hl_area=None):
             import tts_usage as usage
             key = openai_api_key   # 인증 창의 OpenAI 키(2026-11-18)
             key_for_usage = usage.key_mark(key) if key else None
+            # 사용량 = OpenAI 가 알려 주는 과금 초(12-02 요청 186ff84b — 글자 세기는 멈춤)
             synthesize = tts_engine.make_noeul_synthesize(
-                key, log=log_to_console,
-                on_sent=lambda sent: _count_tts_usage(voice_for_usage, sent, key_for_usage))
+                key, voice=voice_for_usage, log=log_to_console,
+                on_billed=lambda sec: _count_noeul_seconds(sec, key_for_usage))
         else:
             key_for_usage = google_tts_key_mark   # 클라이언트와 그 키의 이름표를 읽기 시작 때 함께 고정한다.
             synthesize = tts_engine.make_google_synthesize(

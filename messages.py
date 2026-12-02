@@ -476,6 +476,11 @@ messages = {
         "ko": "이번 달 PC 앱 {}자",
         "en": "this month, PC app {} chars"
     },
+    # OpenAI 목소리 칸 — 과금 초를 시간으로(12-02 요청 186ff84b). {} = "12분 34초"
+    "voice_usage_time": {
+        "ko": "이번 달 PC 앱 {}",
+        "en": "this month, PC app {}"
+    },
     "btn_usage": {
         "ko": "읽기 사용량",
         "en": "Reading Usage"
@@ -529,6 +534,11 @@ messages = {
         "ko": "{}자 남음",
         "en": "{} left"
     },
+    # 사용량 창 과금 초 줄의 남은 칸 자리 — 어림 금액(12-02, 무료분 없음). {} = "$0.63"
+    "usage_time_cost": {
+        "ko": "약 {}",
+        "en": "about {}"
+    },
     "usage_over": {
         "ko": "{}자 넘음 · 약 {}달러",
         "en": "{} over · about ${}"
@@ -541,6 +551,11 @@ messages = {
     "usage_key_basis": {
         "ko": "이 PC 앱이 지금 쓰는 Google 키 …{} 로 읽은 몫만 셉니다 (다른 키 몫은 빠짐)",
         "en": "Counts only usage on Google key …{} — the key this PC app uses now (other keys left out)"
+    },
+    # OpenAI 목소리(노을·비서형·낭독형)를 고르면 OpenAI 키 칸 기준(2026-12-02 Claude State Bar 요청 2d72423f)
+    "usage_key_basis_openai": {
+        "ko": "지금 목소리가 OpenAI 라 이 PC 앱의 OpenAI 키 …{} 로 읽은 몫만 셉니다 (다른 키 몫은 빠짐)",
+        "en": "The voice is OpenAI, so this counts only usage on this PC app's OpenAI key …{} (other keys left out)"
     },
     "usage_paseo_ok_key": {
         "ko": "Paseo — PC·서버 중 이 키 몫, 갱신 {}",
@@ -602,6 +617,13 @@ messages = {
         "ko": "세 곳이 스스로 센 값입니다. 이 기능을 넣기 전에 쓴 양은 빠지고, 실제 청구는 Google Cloud 결제 화면이 정본입니다.",
         "en": "Counted by the three apps themselves. Usage before this feature is not included; the Google Cloud billing page is the authority."
     },
+    # 12-02 오후(요청 186ff84b) — 글자 수 대신 OpenAI 가 세션마다 알려 주는 과금 초
+    "usage_note_openai": {
+        "ko": "OpenAI 가 세션마다 알려 준 과금 초를 세 곳이 각자 모은 값입니다(12-02 부터 — 그 전 글자 수는 넣지 않음). "
+              "금액은 분당 0.05달러로 계산한 어림값이고, 실제 청구는 OpenAI 결제 화면이 정본입니다.",
+        "en": "Billed seconds that OpenAI reports for each session, collected by the three apps (since Dec 2 — earlier character "
+              "counts are not included). The amount is an estimate at $0.05 per minute; the OpenAI billing page is the authority."
+    },
     "usage_refresh": {
         "ko": "새로고침",
         "en": "Refresh"
@@ -623,6 +645,11 @@ messages = {
     "pill_plain": {
         "ko": "{} {}자",
         "en": "{} {} chars"
+    },
+    # 노을 과금 초 — "OpenAI 12분 34초 · 약 $0.63"(12-02 요청 186ff84b · Paseo usagePillText 와 같은 모양, 무료분·빨강 없음)
+    "pill_time": {
+        "ko": "{} {} · 약 {}",
+        "en": "{} {} · about {}"
     },
     "pill_no_paseo": {
         "ko": " · Paseo 빠짐",

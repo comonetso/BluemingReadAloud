@@ -33,8 +33,10 @@
 # ⚠️ 여기 숫자는 세 곳이 스스로 센 값이다. 이 기능을 넣기 전에 쓴 양·다른 프로그램이 같은 키로 쓴 양은 빠진다.
 #    실제 청구는 Google Cloud 결제 화면이 정본이다.
 
+import decimal
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -46,11 +48,23 @@ USAGE_KEEP_MONTHS = 13            # 지난해 같은 달까지 (Paseo USAGE_KEEP
 
 # 종류별 이름·100만 자 값(달러)·월 무료분(자) — Google 공식 가격표 cloud.google.com/text-to-speech/pricing
 # (2026-11-01 Claude State Bar 확인 값: Chirp 3 HD 무료 100만·30달러 / WaveNet 무료 400만·4달러)
-KIND_NAME = {"chirp3hd": "Chirp 3 HD", "wavenet": "WaveNet"}
+# GPT-Live(노을·비서형·낭독형)는 글자가 아니라 세션 시간으로 매긴다(Active 분당 0.05달러, 초 단위 — 공식 가격표 12-02 확인).
+# openaiSec = OpenAI 가 세션마다 session.usage.updated·session.closed 로 알려 주는 과금 초(12-02 Claude State Bar 사전 승인 요청
+# 186ff84b — 리규형님 "사용량을 보는 목적이 과금 확인인데 글자 수로는 할 수 없다", Paseo 와 같은 칸 이름).
+# openai = 11-18~12-02 에 센 글자 수 — 더 늘리지 않고 화면에서도 쓰지 않는다(HIDDEN_KINDS, 지난 값은 지우지 않음 — 리규형님 버튼
+# "오늘부터 초로 새로 세기"). 같은 날 오전엔 그 글자 칸을 "OpenAI" 줄로 보였다(요청 2d72423f).
+KIND_NAME = {"chirp3hd": "Chirp 3 HD", "wavenet": "WaveNet", "openai": "OpenAI", "openaiSec": "OpenAI"}
 KIND_PRICE = {"chirp3hd": 30, "wavenet": 4}
 KIND_FREE = {"chirp3hd": 1_000_000, "wavenet": 4_000_000}
-SHOWN_KINDS = ("chirp3hd", "wavenet")   # 요금 화면에 늘 보이는 종류(그 밖은 값이 있을 때만)
-IGNORED_KINDS = ("openai",)             # Paseo 합계에 있는 OpenAI 몫 — Google 무료분과 무관해 화면에 안 넣는다
+SHOWN_KINDS = ("chirp3hd", "wavenet")   # 요금 화면에 늘 보이는 종류(그 밖은 값이 있을 때만) — Google 키 기준일 때
+OPENAI_SHOWN_KINDS = ("openaiSec",)     # OpenAI 목소리를 골라 OpenAI 키 기준일 때 늘 보이는 종류(과금 초)
+HIDDEN_KINDS = ("openai",)              # 화면에 넣지 않는 종류 — 노을 옛 글자 수(12-02 부터 초로 셈)
+TIME_KINDS = ("openaiSec",)             # 값이 초인 종류 — 시간·금액 글로 보인다
+LIVE_PRICE_PER_MIN = 0.05               # GPT-Live Active 분당 달러(Paseo LIVE_PRICE_PER_MIN)
+# OpenAI 목소리 화면 이름(라이브 목소리 이름 → 언어별). 한국어 = Paseo OPENAI_VOICE_NAMES, 영어는 이 앱이 붙인 이름(12-02)
+OPENAI_VOICE_NAMES = {"noeul": {"ko": "노을", "en": "Noeul"},
+                      "ko_assistant": {"ko": "비서형", "en": "Assistant"},
+                      "ko_narrator": {"ko": "낭독형", "en": "Narrator"}}
 
 # 받는 창구 — 단일 실행 확인 UDP(prevent_multiple_instances)와 같은 번호. TCP 라 부딪히지 않는다(2026-11-01 Claude 가 정함)
 RECEIVER_HOST = "127.0.0.1"
@@ -61,10 +75,17 @@ NOEUL_STREAM_PATH = "/v1/tts/noeul/stream"   # 확장 흘려받기 노을 — �
 _NOEUL_STREAM_ID = re.compile(r"^/v1/tts/noeul/stream/([A-Za-z0-9_-]{1,64})(/result)?$")   # 흘림 · 결과 · 취소
 RECEIVER_MAX_BYTES = 16 * 1024
 EXTENSION_MAX_SOURCES = 20        # 확장 설치가 이보다 많으면 가장 오래 소식 없는 것부터 버린다(Claude 가 정함)
+# 확장 대신 읽은 노을 세션의 과금 초를 이 앱이 적는 칸(ExtensionReports.add_relay_seconds, 12-02 요청 186ff84b) —
+# 확장 기록 파일 안이라 Paseo 가 "크롬 확장" 몫으로 모은다. 이름·라벨은 Claude 가 정함(라벨은 사용량 창 확장 줄에 보인다)
+RELAY_SOURCE = "pc-app-noeul-relay"
+RELAY_LABEL = "PC 앱 노을 대신 읽기"
+RELAY_KIND = "openaiSec"
 _COUNT_MAX = 10 ** 10             # 한 칸 값 상한 — 이보다 크면 잘못 보낸 값으로 보고 받지 않는다
 
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
-_KIND_RE = re.compile(r"^[a-z0-9]{1,16}$")
+# 종류 이름 — 소문자·숫자(11-01 확장과 맞춘 규격) + 12-02 노을 과금 초 칸 openaiSec 하나(Paseo 와 같은 이름). 소문자만 받던 때는
+# openaiSec 칸 하나로 기록 전체(이 앱 파일·Paseo 합계 파일 keys)를 깨진 것으로 봤다. 다른 대문자 이름은 지금처럼 거절한다
+_KIND_RE = re.compile(r"^(?:[a-z0-9]{1,16}|openaiSec)$")
 _SOURCE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _KEY_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 _UTC = timezone.utc
@@ -174,19 +195,48 @@ def group_digits(n):
     return f"{int(round(n)):,}"
 
 
-def voice_label(voice_name, used=None, price_text="{}", usage_text="{}", language="ko"):
+def live_duration_text(sec, language="ko"):
+    """과금 초 → "12분 34초"·"1시간 2분"·"13초" (en "12m 34s"·"1h 2m"·"13s") — Paseo shared/presentation/speech.ts
+    liveDurationText 와 같게(초는 Math.round — .5 는 올림)."""
+    s = int(math.floor(max(0.0, float(sec or 0)) + 0.5))
+    h, m, r = s // 3600, (s % 3600) // 60, s % 60
+    unit_h, unit_m, unit_s = ("h", "m", "s") if language == "en" else ("시간", "분", "초")
+    if h:
+        return f"{h}{unit_h} {m}{unit_m}"
+    if m:
+        return f"{m}{unit_m} {r}{unit_s}"
+    return f"{r}{unit_s}"
+
+
+def live_cost(sec):
+    """과금 초 → 달러(분당 LIVE_PRICE_PER_MIN). 표시는 live_cost_text."""
+    return max(0.0, float(sec or 0)) / 60 * LIVE_PRICE_PER_MIN
+
+
+def live_cost_text(sec):
+    """과금 초 → "$0.63" — Paseo liveCostText 의 toFixed(2) 와 같게(실제 이진값 기준, 한가운데면 올림)."""
+    value = decimal.Decimal(live_cost(sec)).quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP)
+    return f"${value}"
+
+
+def voice_label(voice_name, used=None, price_text="{}", usage_text="{}", language="ko", time_text="{}"):
     """설정 창 목소리 칸 글 — "Zephyr · Chirp 3 HD · 100만 자 30달러 (이번 달 PC 앱 12,345자)" (Paseo speechProviders.tsx voiceLabel).
     price_text·usage_text 는 messages.py 문구("100만 자 {}달러", "이번 달 PC 앱 {}자"). used 가 None 이면 괄호를 뺀다.
-    같은 종류 목소리는 같은 숫자다(무료분이 종류마다 따로라)."""
+    같은 종류 목소리는 같은 숫자다(무료분이 종류마다 따로라).
+    OpenAI 목소리는 used = 과금 초(openaiSec, 12-02) → time_text("이번 달 PC 앱 {}")에 시간 글."""
     kind = usage_kind(voice_name)
     if kind == "openai":
         # 가격 출처: Paseo server/presentation/tts.ts:19 (분당 0.05달러, 글자 요금 아님).
         # 수정 허용 파일 안에서 ko/en 을 함께 둔다. Google 가격 문구(100만 자)는 재사용하지 않는다.
-        labels = {"ko": "노을 · OpenAI 라이브 · 분당 0.05달러",
-                  "en": "Noeul · OpenAI Live · $0.05 per minute"}
+        # 목소리 이름 = Paseo shared/presentation/speech.ts OPENAI_VOICE_NAMES(12-02 비서형·낭독형). 영어 이름은 이 앱이 붙임
+        live = str(voice_name).rsplit("-", 1)[-1]
+        names = OPENAI_VOICE_NAMES.get(live, {"ko": live, "en": live})
+        name = names.get(language, names["ko"])
+        labels = {"ko": f"{name} · OpenAI 라이브 · 분당 0.05달러",
+                  "en": f"{name} · OpenAI Live · $0.05 per minute"}
         label = labels.get(language, labels["ko"])
         if used is not None:
-            label += " (" + usage_text.format(group_digits(used)) + ")"
+            label += " (" + time_text.format(live_duration_text(used, language)) + ")"
         return label
     name = KIND_NAME.get(kind) or voice_type_of(voice_name) or kind
     price = KIND_PRICE.get(kind)
@@ -223,7 +273,8 @@ def _write_json(path, data):
 
 
 def _clean_counts(raw):
-    """{"chirp3hd": 12, ...} 에서 올바른 칸만(키 형식·0 이상 정수). 아니면 None."""
+    """{"chirp3hd": 12, ...} 에서 올바른 칸만(키 형식·0 이상 숫자). 아니면 None.
+    글자 수는 정수, 노을 과금 초(openaiSec)는 소수일 수 있어 소수는 그대로 둔다(12-02 — 정수로 자르면 초가 사라진다)."""
     if not isinstance(raw, dict):
         return None
     out = {}
@@ -232,8 +283,14 @@ def _clean_counts(raw):
             return None
         if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not 0 <= v <= _COUNT_MAX:
             return None
-        out[k] = int(v)
+        out[k] = _number(v)
     return out
+
+
+def _number(v):
+    """정수로 떨어지면 int, 아니면 소수 셋째 자리까지(초 누적의 부동소수 찌꺼기를 남기지 않게 — Claude 가 정한 자릿수)."""
+    v = round(float(v), 3)
+    return int(v) if v.is_integer() else v
 
 
 def _clean_months(raw):
@@ -334,8 +391,16 @@ class UsageCounter:
 
     def count(self, kind, sent, now=None, key=None):
         """key = 그 요청에 쓴 키의 이름표(key_mark). 주면 months 와 같은 글자 수를 그 키 칸에도 더한다(2026-11-12).
-        안 주면 months 만 더한다(이미 있는 키 칸은 그대로 둔다 — 이 앱은 키 없이 합성하지 않으므로 실제로는 늘 준다)."""
-        chars = len(sent or "")
+        안 주면 months 만 더한다(이미 있는 키 칸은 그대로 둔다 — 이 앱은 키 없이 합성하지 않으므로 실제로는 늘 준다).
+        sent 가 숫자면 그 양을 그대로 더한다 — 노을 과금 초(kind openaiSec, 12-02 · Paseo countUsage 와 같게)."""
+        if isinstance(sent, bool):
+            chars = 0                                    # 숫자도 글도 아님 — 세지 않는다
+        elif isinstance(sent, (int, float)):
+            chars = sent if sent == sent and sent > 0 else 0
+        elif sent is None or isinstance(sent, str):
+            chars = len(sent or "")
+        else:
+            chars = 0
         if chars <= 0:
             return True
         try:
@@ -344,13 +409,13 @@ class UsageCounter:
                 month = billing_month(now)
                 keys = _adopt_keys(months, keys, month, key)   # 더하기 전에 — 옮기는 건 이미 센 몫만
                 m = months.setdefault(month, {})
-                m[kind] = int(m.get(kind, 0)) + chars
+                m[kind] = _number(m.get(kind, 0) + chars)
                 _prune_months(months)
                 if key is not None:
                     entry = keys.setdefault(key["id"], {"tail": key["tail"], "months": {}})
                     entry["tail"] = key["tail"]
                     em = entry["months"].setdefault(month, {})
-                    em[kind] = int(em.get(kind, 0)) + chars
+                    em[kind] = _number(em.get(kind, 0) + chars)
                 for kid in list(keys or ()):
                     _prune_months(keys[kid]["months"])
                     if not keys[kid]["months"]:
@@ -437,8 +502,8 @@ class ExtensionReports:
         if not isinstance(payload, dict) or payload.get("v") != 1:
             return False, "v"
         source = payload.get("source")
-        if not isinstance(source, str) or not _SOURCE_RE.match(source):
-            return False, "source"
+        if not isinstance(source, str) or not _SOURCE_RE.match(source) or source == RELAY_SOURCE:
+            return False, "source"     # RELAY_SOURCE 는 이 앱이 쓰는 칸 — 확장이 덮어쓰지 못하게
         months = _clean_months(payload.get("months"))
         if months is None:
             return False, "months"
@@ -458,6 +523,36 @@ class ExtensionReports:
                     del sources[sid]
             _write_json(self.path, {"v": 1, "sources": sources})
         return True, source
+
+    def add_relay_seconds(self, seconds, key=None, now=None):
+        """확장 대신 읽은 노을 세션(POST /v1/tts/noeul · /stream)의 과금 초를 RELAY_SOURCE 칸에 더한다(12-02 Claude State Bar
+        사전 승인 요청 186ff84b). Paseo 는 이 파일의 모든 출처를 "크롬 확장" 몫으로 모으므로(claude-state-bar
+        server/presentation/tts.ts readReadAloudUsage·readReadAloudKeyed) 이 칸의 초가 그 몫으로 들어간다 — 확장은 노을 세션을
+        직접 열지 않아 과금 초를 모르고, 노을 글자 세기도 멈추기로 했다. key = OpenAI 키 이름표(key_mark — 키별 칸).
+        반환 True = 썼다(0 이하·숫자 아님은 쓰지 않음). 쓰기 실패는 예외 — 부르는 쪽이 기록만 남긴다."""
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0:
+            return False
+        month = billing_month(now)
+        stamp = _as_utc(now).isoformat().replace("+00:00", "Z")
+        with self._lock:
+            sources = self._read()
+            item = sources.get(RELAY_SOURCE) or {"months": {}}
+            m = item["months"].setdefault(month, {})
+            m[RELAY_KIND] = _number(m.get(RELAY_KIND, 0) + seconds)
+            _prune_months(item["months"])
+            if key is not None:
+                entry = item.setdefault("keys", {}).setdefault(key["id"], {"tail": key["tail"], "months": {}})
+                entry["tail"] = key["tail"]
+                em = entry["months"].setdefault(month, {})
+                em[RELAY_KIND] = _number(em.get(RELAY_KIND, 0) + seconds)
+                _prune_months(entry["months"])
+            item["label"], item["updatedAt"] = RELAY_LABEL, stamp
+            sources[RELAY_SOURCE] = item
+            if len(sources) > EXTENSION_MAX_SOURCES:   # accept 와 같은 규칙 — 방금 쓴 이 칸은 가장 새것이라 남는다
+                for sid in sorted(sources, key=lambda s: sources[s]["updatedAt"])[:len(sources) - EXTENSION_MAX_SOURCES]:
+                    del sources[sid]
+            _write_json(self.path, {"v": 1, "sources": sources})
+        return True
 
     def month_by_source(self, month=None):
         """그달 값이 있는 설치 목록 [{"source","label","updatedAt","counts"}] — 받은 차례 아닌 이름 차례."""
@@ -544,7 +639,7 @@ def read_paseo_usage(month=None, path=PASEO_USAGE_ALL_PATH):
 # 세 곳 합계 — 요금 화면이 그대로 그린다
 # ════════════════════════════════════════════════════════════════════
 
-def summarize(app_counts, paseo, extension_rows, month, key_id=None):
+def summarize(app_counts, paseo, extension_rows, month, key_id=None, shown=SHOWN_KINDS):
     """세 곳 값을 종류별로 합친다. paseo 는 read_paseo_usage 결과(state 가 "ok" 가 아니면 합계에서 빠진다).
     반환 {"month", "key_id", "paseo_known", "kinds": [{"kind","name","price","free","paseo","app","extension","total",
     "left","over","cost"}]}. paseo 칸은 Paseo 값을 모르면 None. left = 남은 무료분, over = 넘친 글자,
@@ -553,7 +648,10 @@ def summarize(app_counts, paseo, extension_rows, month, key_id=None):
     key_id = 이 앱이 쓰는 키의 id(2026-11-13 리규형님 버튼 "이 앱이 쓰는 키 몫만" — Paseo 를 다른 키로 옮긴 뒤 키 구분 없는
     합계가 무료분을 넘긴 것처럼 보였다). 주면: app_counts 는 그 키 몫(UsageCounter.month_counts(key=…))이어야 하고,
     Paseo 몫·확장 몫은 Paseo 합계 파일 keys[key_id] 에서 꺼낸다(extension_rows 는 쓰지 않는다 — 확장 몫은 Paseo 가 나눈 대로).
-    그 파일에 키별 칸이 없으면 Paseo·확장 둘 다 모름(None). 칸은 있는데 이 키가 없으면 둘 다 0(이번 달 그 키를 아무도 안 씀)."""
+    그 파일에 키별 칸이 없으면 Paseo·확장 둘 다 모름(None). 칸은 있는데 이 키가 없으면 둘 다 0(이번 달 그 키를 아무도 안 씀).
+
+    shown = 값이 없어도 늘 보이는 종류(Google 키 기준 SHOWN_KINDS, OpenAI 키 기준 OPENAI_SHOWN_KINDS — 12-02). 나머지는 값이
+    있을 때만 그 뒤에. openai 는 글자 값·무료분이 없어 free·left·over·cost 가 None."""
     ok = paseo.get("state") == "ok"
     if key_id is None:
         paseo_counts = paseo.get("total") if ok else None
@@ -567,30 +665,38 @@ def summarize(app_counts, paseo, extension_rows, month, key_id=None):
     else:
         paseo_counts = ext_counts = None
     extra = set(app_counts) | set(ext_counts or {}) | set(paseo_counts or {})
-    kinds = list(SHOWN_KINDS) + sorted(k for k in extra
-                                       if k not in SHOWN_KINDS and k not in IGNORED_KINDS
-                                       and (app_counts.get(k) or (ext_counts or {}).get(k)
-                                            or (paseo_counts or {}).get(k)))
+    kinds = list(shown) + sorted(k for k in extra
+                                 if k not in shown and k not in HIDDEN_KINDS
+                                 and (app_counts.get(k) or (ext_counts or {}).get(k)
+                                      or (paseo_counts or {}).get(k)))
     rows = []
     for kind in kinds:
-        p = None if paseo_counts is None else int(paseo_counts.get(kind, 0))
-        a = int(app_counts.get(kind, 0))
-        e = None if ext_counts is None else int(ext_counts.get(kind, 0))
-        total = (p or 0) + a + (e or 0)
+        p = None if paseo_counts is None else _number(paseo_counts.get(kind, 0))
+        a = _number(app_counts.get(kind, 0))
+        e = None if ext_counts is None else _number(ext_counts.get(kind, 0))
+        total = _number((p or 0) + a + (e or 0))
         free = KIND_FREE.get(kind)
         price = KIND_PRICE.get(kind)
         over = max(0, total - free) if free is not None else None
+        if kind in TIME_KINDS:
+            cost = live_cost(total)      # 과금 초 → 달러(분당 0.05, 무료분 없음 — 12-02)
+        else:
+            cost = over * price / 1_000_000 if over is not None and price is not None else None
         rows.append({"kind": kind, "name": KIND_NAME.get(kind, kind), "price": price, "free": free,
                      "paseo": p, "app": a, "extension": e, "total": total,
-                     "left": max(0, free - total) if free is not None else None, "over": over,
-                     "cost": over * price / 1_000_000 if over is not None and price is not None else None})
+                     "left": max(0, free - total) if free is not None else None, "over": over, "cost": cost})
     return {"month": month, "key_id": key_id, "paseo_known": paseo_counts is not None, "kinds": rows}
 
 
-def pill_text(row, paseo_known, texts):
+def pill_text(row, paseo_known, texts, language="ko"):
     """사용량 알약 글 (2026-11-01 리규형님 버튼 "글자·무료분, 넘으면 달러"). row = summarize 의 kinds 한 줄.
-    texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자", "no_paseo": " · Paseo 빠짐"}
-    (messages.py pill_*). 반환 (글, 경고 여부) — 경고 = 무료분을 넘음(빨강)."""
+    texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자", "no_paseo": " · Paseo 빠짐",
+    "time": "{} {} · 약 {}"} (messages.py pill_*). 반환 (글, 경고 여부) — 경고 = 무료분을 넘음(빨강).
+    과금 초 줄(openaiSec, 12-02)은 "OpenAI 12분 34초 · 약 $0.63" — Paseo usagePillText 와 같은 모양(리규형님 버튼 "시간과 금액
+    둘 다", 무료분·빨강 없음). 이름표는 이 앱 "OpenAI"(Paseo "gpt-live-1.1" — 맞출지는 리규형님이 따로 정함)."""
+    if row["kind"] in TIME_KINDS:
+        text = texts["time"].format(row["name"], live_duration_text(row["total"], language), live_cost_text(row["total"]))
+        return text + ("" if paseo_known else texts["no_paseo"]), False
     name, total = row["name"], group_digits(row["total"])
     if row["free"] is None:
         text, alert = texts["plain"].format(name, total), False
@@ -612,7 +718,7 @@ def pill_row(summary, kind):
     free, price = KIND_FREE.get(kind), KIND_PRICE.get(kind)
     return {"kind": kind, "name": KIND_NAME.get(kind, kind), "price": price, "free": free, "paseo": None,
             "app": 0, "extension": 0, "total": 0, "left": free, "over": 0 if free is not None else None,
-            "cost": 0.0 if free is not None and price is not None else None}
+            "cost": 0.0 if (free is not None and price is not None) or kind in TIME_KINDS else None}
 
 
 # ════════════════════════════════════════════════════════════════════

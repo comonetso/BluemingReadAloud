@@ -465,15 +465,42 @@ class TestPaseoUsage(TempDirCase):
 
 class TestSummarize(unittest.TestCase):
     def test_sums_three_places(self):
-        paseo = {"state": "ok", "total": {"chirp3hd": 900_000, "wavenet": 10, "openai": 50}}
+        paseo = {"state": "ok", "total": {"chirp3hd": 900_000, "wavenet": 10, "openai": 50, "openaiSec": 754}}
         ext = [{"counts": {"chirp3hd": 50_000}}, {"counts": {"chirp3hd": 100_000, "wavenet": 5}}]
         s = tts_usage.summarize({"chirp3hd": 60_000, "wavenet": 1}, paseo, ext, "2026-11")
-        chirp, wave = s["kinds"]
-        self.assertEqual([k["kind"] for k in s["kinds"]], ["chirp3hd", "wavenet"])   # openai 는 넣지 않는다
+        chirp, wave, oa = s["kinds"]
+        # 12-02 오후(요청 186ff84b): 노을은 과금 초 줄(openaiSec)로 — 옛 글자 칸 openai 는 숨긴다. Google 무료분 계산엔 섞이지 않는다
+        self.assertEqual([k["kind"] for k in s["kinds"]], ["chirp3hd", "wavenet", "openaiSec"])
         self.assertEqual((chirp["paseo"], chirp["app"], chirp["extension"], chirp["total"]), (900_000, 60_000, 150_000, 1_110_000))
         self.assertEqual((chirp["free"], chirp["left"], chirp["over"]), (1_000_000, 0, 110_000))
         self.assertAlmostEqual(chirp["cost"], 3.3)      # 11만 자 × 30달러 / 100만
         self.assertEqual((wave["total"], wave["left"], wave["over"], wave["cost"]), (16, 3_999_984, 0, 0))
+        self.assertEqual((oa["name"], oa["paseo"], oa["total"], oa["free"], oa["left"], oa["over"]),
+                         ("OpenAI", 754, 754, None, None, None))
+        self.assertAlmostEqual(oa["cost"], 754 / 60 * 0.05)    # 분당 0.05달러
+
+    def test_openai_key_basis_always_shows_openai(self):
+        # 12-02 OpenAI 목소리를 고르면 OpenAI 키 칸 기준 — 늘 OpenAI 과금 초 줄(오후 요청 186ff84b), Google 종류는 값이 있을
+        # 때만, 옛 글자 칸 openai 는 숨김. 알약 = "OpenAI 12분 34초 · 약 $0.63"(Paseo usagePillText 모양)
+        paseo = {"state": "ok", "total": {}, "keys": {"d815a191c4d0": {
+            "tail": "abcd", "paseo": {"chirp3hd": 0, "wavenet": 0, "openai": 817, "openaiSec": 600},
+            "extension": {"openai": 20, "openaiSec": 33.5}, "hosts": {"PC": {"openaiSec": 125}}}}}
+        s = tts_usage.summarize({"openai": 4432, "openaiSec": 120.5}, paseo, [], "2026-12", key_id="d815a191c4d0",
+                                shown=tts_usage.OPENAI_SHOWN_KINDS)
+        self.assertEqual([k["kind"] for k in s["kinds"]], ["openaiSec"])
+        row = tts_usage.pill_row(s, "openaiSec")
+        self.assertEqual((row["paseo"], row["app"], row["extension"], row["total"]), (600, 120.5, 33.5, 754))
+        texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자",
+                 "no_paseo": " · Paseo 빠짐", "time": "{} {} · 약 {}"}
+        self.assertEqual(tts_usage.pill_text(row, s["paseo_known"], texts), ("OpenAI 12분 34초 · 약 $0.63", False))
+        self.assertEqual(tts_usage.pill_text(row, False, dict(texts, time="{} {} · about {}"), language="en"),
+                         ("OpenAI 12m 34s · about $0.63 · Paseo 빠짐", False))
+        # 이번 달 아무도 안 썼어도 OpenAI 줄은 0 으로 보인다
+        empty = tts_usage.summarize({}, {"state": "missing"}, [], "2026-12", key_id="d815a191c4d0",
+                                    shown=tts_usage.OPENAI_SHOWN_KINDS)
+        self.assertEqual([(k["kind"], k["total"]) for k in empty["kinds"]], [("openaiSec", 0)])
+        self.assertEqual(tts_usage.pill_text(tts_usage.pill_row(empty, "openaiSec"), True, texts),
+                         ("OpenAI 0초 · 약 $0.00", False))
 
     def test_paseo_unknown_left_out(self):
         s = tts_usage.summarize({"chirp3hd": 5}, {"state": "missing"}, [], "2026-11")
@@ -525,6 +552,81 @@ class TestSummarize(unittest.TestCase):
         s = tts_usage.summarize({"chirp3hd": 15_263}, self.PASEO_KEYED, self.EXT_ALL, "2026-11")
         self.assertEqual((s["key_id"], s["paseo_known"]), (None, True))
         self.assertEqual(s["kinds"][0]["total"], 976_557 + 15_263 + 10_559)
+
+
+class TestBilledSeconds(TempDirCase):
+    """노을 과금 초(12-02 Claude State Bar 사전 승인 요청 186ff84b) — 칸 이름 openaiSec, 시간·금액 글은 Paseo 와 같게."""
+    DEC = utc("2026-12-02T05:00:00Z")
+    KEY = tts_usage.key_mark("sk-fake-openai-key-9999")
+
+    def test_duration_and_cost_match_paseo(self):
+        # 기대값 = Paseo shared/presentation/speech.ts liveDurationText·liveCostText 를 node 로 계산한 값(12-02)
+        cost = {0: "$0.00", 6: "$0.01", 15: "$0.01", 18: "$0.01", 30: "$0.03", 754: "$0.63", 1206: "$1.01", 3725.4: "$3.10"}
+        for sec, want in cost.items():
+            self.assertEqual(tts_usage.live_cost_text(sec), want, sec)
+        dur = {0: ("0초", "0s"), 12.5: ("13초", "13s"), 13.4: ("13초", "13s"), 59.5: ("1분 0초", "1m 0s"),
+               754: ("12분 34초", "12m 34s"), 3600: ("1시간 0분", "1h 0m"), 3725.4: ("1시간 2분", "1h 2m")}
+        for sec, (ko, en) in dur.items():
+            self.assertEqual(tts_usage.live_duration_text(sec), ko, sec)
+            self.assertEqual(tts_usage.live_duration_text(sec, "en"), en, sec)
+
+    def test_counter_adds_seconds_keeps_fraction_and_skips_zero(self):
+        c = tts_usage.UsageCounter(self.path("tts-usage.json"))
+        self.assertTrue(c.count("openaiSec", 1.5, now=self.DEC, key=self.KEY))
+        self.assertTrue(c.count("openaiSec", 2.25, now=self.DEC, key=self.KEY))
+        for zero in (0, -3, 0.0, float("nan"), True):
+            c.count("openaiSec", zero, now=self.DEC, key=self.KEY)     # 0·음수·숫자 아님은 적지 않는다
+        c.count("openai", "글자 세기와 섞이지 않는다", now=self.DEC, key=self.KEY)
+        self.assertEqual(c.month_counts("2026-12")["openaiSec"], 3.75)
+        self.assertEqual(c.month_counts("2026-12", key=self.KEY)["openaiSec"], 3.75)
+        self.assertEqual(c.month_counts("2026-12", key=self.KEY)["openai"], 14)
+        # 다시 읽어도 기록이 깨지지 않는다(소문자만 받던 때는 openaiSec 칸 하나로 기록 전체를 버렸다)
+        c.count("chirp3hd", "가나다", now=self.DEC, key=self.KEY)
+        self.assertEqual(c.month_counts("2026-12", key=self.KEY), {"openaiSec": 3.75, "openai": 14, "chirp3hd": 3})
+
+    def test_kind_names_allow_only_openaisec_beyond_lowercase(self):
+        self.assertEqual(tts_usage._clean_counts({"openaiSec": 12.345, "chirp3hd": 3}), {"openaiSec": 12.345, "chirp3hd": 3})
+        for bad in ("OpenaiSec", "Chirp3HD", "openaisecX!"):
+            self.assertIsNone(tts_usage._clean_counts({bad: 1}), bad)
+
+    def test_paseo_file_with_seconds_still_readable(self):
+        # Paseo 가 keys[id] 의 counts·paseo·sources 에 openaiSec 칸을 넣어도 키별 칸을 계속 읽는다("Paseo 빠짐"이 되지 않게)
+        data = {"v": 1, "month": "2026-12", "updatedAt": "2026-12-02T05:00:00Z",
+                "total": {"chirp3hd": 1, "wavenet": 0, "openai": 9, "openaiSec": 40.5},
+                "keys": {"d815a191c4d0": {"tail": "abcd",
+                                           "counts": {"chirp3hd": 0, "wavenet": 0, "openai": 9, "openaiSec": 90.5},
+                                           "paseo": {"chirp3hd": 0, "wavenet": 0, "openai": 9, "openaiSec": 40.5},
+                                           "sources": {"PC": {"openaiSec": 40.5}, "PC 읽기 앱": {"openaiSec": 30},
+                                                       "크롬 확장": {"openaiSec": 20}}}}}
+        os.makedirs(os.path.dirname(self.path("tts-usage-all.json")), exist_ok=True)
+        with open(self.path("tts-usage-all.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        got = tts_usage.read_paseo_usage("2026-12", path=self.path("tts-usage-all.json"))
+        self.assertEqual(got["state"], "ok")
+        self.assertIn("keys", got)
+        entry = got["keys"]["d815a191c4d0"]
+        self.assertEqual((entry["paseo"]["openaiSec"], entry["extension"]["openaiSec"], entry["hosts"]),
+                         (40.5, 20, {"PC": {"openaiSec": 40.5}}))
+
+    def test_relay_seconds_go_to_extension_file_as_own_source(self):
+        # 확장 대신 연 세션의 초 → 확장 기록 파일의 이 앱 칸(Paseo 가 그 파일 출처 전부를 "크롬 확장" 몫으로 모은다)
+        r = tts_usage.ExtensionReports(self.path("tts-usage-extension.json"))
+        self.assertTrue(r.add_relay_seconds(12.5, self.KEY, now=self.DEC))
+        self.assertTrue(r.add_relay_seconds(7.5, self.KEY, now=self.DEC))
+        for bad in (0, -1, True, "3", None):
+            self.assertFalse(r.add_relay_seconds(bad, self.KEY, now=self.DEC))
+        # 확장 보고는 그대로 받고, 이 앱 칸은 지우지 않는다. 확장이 이 앱 칸 이름으로 보내면 거절
+        ok, _ = r.accept({"v": 1, "source": "abcdefgh", "label": "Aside", "months": {"2026-12": {"chirp3hd": 5}}}, now=self.DEC)
+        self.assertTrue(ok)
+        ok, why = r.accept({"v": 1, "source": tts_usage.RELAY_SOURCE, "months": {"2026-12": {"chirp3hd": 1}}}, now=self.DEC)
+        self.assertEqual((ok, why), (False, "source"))
+        with open(self.path("tts-usage-extension.json"), encoding="utf-8") as f:
+            saved = json.load(f)["sources"][tts_usage.RELAY_SOURCE]
+        self.assertEqual(saved["months"], {"2026-12": {"openaiSec": 20}})
+        self.assertEqual(saved["keys"], {self.KEY["id"]: {"tail": self.KEY["tail"], "months": {"2026-12": {"openaiSec": 20}}}})
+        self.assertEqual(saved["label"], tts_usage.RELAY_LABEL)
+        rows = {row["source"]: row["counts"] for row in r.month_by_source("2026-12")}
+        self.assertEqual(rows, {"abcdefgh": {"chirp3hd": 5}, tts_usage.RELAY_SOURCE: {"openaiSec": 20}})
 
 
 class TestPillText(unittest.TestCase):
