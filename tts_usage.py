@@ -30,6 +30,15 @@
 #     있어 설치마다 source 가 다르고, 이 앱이 source 별로 더한다.
 #   - 이 앱 몫: 개발 모드와 설치본이 같은 키(같은 결제 계정)를 쓰므로 한 파일에 같이 센다 → 작업 폴더가 아니라 %APPDATA%.
 #
+# OpenAI 크레딧 주기 (2026-12-03 Claude State Bar 사전 승인 요청 fc27a821 — Paseo speech.ts creditCycle·CREDIT_ANCHOR·creditOf ·
+# tts.ts countUsage cycles·keyedCycleSec 와 같게):
+#   - 리규형님은 매월 17일에 OpenAI 크레딧 100달러를 받아 그 안에서만 쓴다. 노을 금액은 결제 달이 아니라 크레딧 주기로 센다 —
+#     한국 시각 18일 0시 ~ 다음 달 18일 0시, 이름 = 시작한 한국 날짜 "2026-11-18"(credit_cycle).
+#   - 노을 과금 초를 셀 때 키 칸에 "cycles":{"2026-11-18":{"openaiSec":N}} 도 같이 더한다(최근 3 주기). months 는 그대로.
+#     Paseo 가 이 앱 파일·확장 파일(대신 읽기 칸)의 이 칸을 읽어 다음 주기(12-18~)부터 크레딧 합에 넣는다.
+#   - 이번 주기(11-18 ~ 12-17)는 대시보드 16.83달러에서 출발한다(CREDIT_ANCHOR — 그 순간 Paseo 합계 12월 7,342초).
+#   - 알약 "gpt-live-1.1 $16.83 / $100", 100달러를 넘으면 빨강(credit_pill_text). 이 앱 몫은 지금처럼 자기 파일에서 실시간(credit_for).
+#
 # ⚠️ 여기 숫자는 세 곳이 스스로 센 값이다. 이 기능을 넣기 전에 쓴 양·다른 프로그램이 같은 키로 쓴 양은 빠진다.
 #    실제 청구는 Google Cloud 결제 화면이 정본이다.
 
@@ -61,6 +70,16 @@ OPENAI_SHOWN_KINDS = ("openaiSec",)     # OpenAI 목소리를 골라 OpenAI 키 
 HIDDEN_KINDS = ("openai",)              # 화면에 넣지 않는 종류 — 노을 옛 글자 수(12-02 부터 초로 셈)
 TIME_KINDS = ("openaiSec",)             # 값이 초인 종류 — 시간·금액 글로 보인다
 LIVE_PRICE_PER_MIN = 0.05               # GPT-Live Active 분당 달러(Paseo LIVE_PRICE_PER_MIN)
+# OpenAI 크레딧 주기(12-03 요청 fc27a821) — 값은 모두 Paseo shared/presentation/speech.ts · server/presentation/tts.ts 그대로
+CREDIT_LIMIT_USD = 100                  # 한 주기 크레딧(Paseo CREDIT_LIMIT_USD) — 넘으면 알약 빨강
+CREDIT_RESET_DAY = 18                   # 한국 시각 이날 0시에 새 주기(Paseo CREDIT_RESET_DAY)
+CREDIT_KEEP_CYCLES = 3                  # 키 칸마다 남기는 주기 수(Paseo CREDIT_KEEP_CYCLES)
+CREDIT_KINDS = ("openaiSec",)           # 주기 칸에도 더하는 종류(Paseo countUsage — 노을 과금 초만)
+# 이번 주기 출발점(Paseo CREDIT_ANCHOR — 12-03 12:52 리규형님 "현재 $6.12 는 무시하고 $16.83 에서 출발"):
+# 그 순간 이 key 의 12월 과금 초 합계 7,342초를 OpenAI 대시보드 11-18~12-03 총 지출 16.83달러에 맞춘다
+CREDIT_ANCHOR = {"cycle": "2026-11-18", "key_id": "d815a191c4d0", "month": "2026-12", "sec": 7342, "usd": 16.83}
+CREDIT_PILL_NAME = "gpt-live-1.1"       # 크레딧 알약 이름표(Paseo USAGE_KIND_NAME.openaiSec — 요청 fc27a821 화면 모양)
+_KST = timedelta(hours=9)
 # OpenAI 목소리 화면 이름(라이브 목소리 이름 → 언어별). 한국어 = Paseo OPENAI_VOICE_NAMES, 영어는 이 앱이 붙인 이름(12-02)
 OPENAI_VOICE_NAMES = {"noeul": {"ko": "노을", "en": "Noeul"},
                       "ko_assistant": {"ko": "비서형", "en": "Assistant"},
@@ -83,6 +102,7 @@ RELAY_KIND = "openaiSec"
 _COUNT_MAX = 10 ** 10             # 한 칸 값 상한 — 이보다 크면 잘못 보낸 값으로 보고 받지 않는다
 
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+_CYCLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")   # 크레딧 주기 이름 "2026-11-18"(12-03)
 # 종류 이름 — 소문자·숫자(11-01 확장과 맞춘 규격) + 12-02 노을 과금 초 칸 openaiSec 하나(Paseo 와 같은 이름). 소문자만 받던 때는
 # openaiSec 칸 하나로 기록 전체(이 앱 파일·Paseo 합계 파일 keys)를 깨진 것으로 봤다. 다른 대문자 이름은 지금처럼 거절한다
 _KIND_RE = re.compile(r"^(?:[a-z0-9]{1,16}|openaiSec)$")
@@ -219,6 +239,62 @@ def live_cost_text(sec):
     return f"${value}"
 
 
+# ════════════════════════════════════════════════════════════════════
+# OpenAI 크레딧 주기 — 한국 시각 18일 0시마다 (12-03 요청 fc27a821, Paseo speech.ts 와 같게)
+# ════════════════════════════════════════════════════════════════════
+
+def credit_cycle(now=None):
+    """크레딧 주기 {"key": "2026-11-18", "start": UTC datetime, "reset_at": UTC datetime} (Paseo creditCycle).
+    key = 시작한 한국 날짜 — 한국 날짜가 18일 이상이면 그달 18일, 아니면 지난달 18일. reset_at = 다음 주기 시작(한국 18일 0시)."""
+    kst = _as_utc(now) + _KST
+    y, m = kst.year, kst.month
+    if kst.day < CREDIT_RESET_DAY:
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    start = datetime(y, m, CREDIT_RESET_DAY, tzinfo=_UTC) - _KST
+    reset_at = datetime(ny, nm, CREDIT_RESET_DAY, tzinfo=_UTC) - _KST
+    return {"key": f"{y:04d}-{m:02d}-{CREDIT_RESET_DAY:02d}", "start": start, "reset_at": reset_at}
+
+
+def _credit_anchored(cycle_key, key_id, month):
+    return (cycle_key == CREDIT_ANCHOR["cycle"] and key_id == CREDIT_ANCHOR["key_id"]
+            and month == CREDIT_ANCHOR["month"])
+
+
+def credit_of(key_id, month, month_sec, cycle_sec, now=None):
+    """그 key 의 이번 주기 크레딧 (Paseo creditOf). month = 지금 결제 달(태평양), month_sec = 그 key 의 그 결제 달 과금 초 합계,
+    cycle_sec = 그 key 의 이번 주기 칸 과금 초 합계.
+    출발점(주기 2026-11-18 · key d815a191c4d0 · 결제 달 2026-12)이면 16.83 + max(0, month_sec − 7342)초 값, 그 밖엔 cycle_sec 값.
+    반환 {"usd","limit","cycle","start","reset_at","sec"(값에 든 노을 초 — 출발점 뒤 몫),"base"(출발값, 그 밖엔 0),"anchored"}."""
+    c = credit_cycle(now)
+    anchored = _credit_anchored(c["key"], key_id, month)
+    raw = month_sec if anchored else cycle_sec
+    try:
+        raw = float(raw or 0)
+    except (TypeError, ValueError):
+        raw = 0.0
+    raw = 0.0 if raw != raw else raw                                   # NaN → 0 (Paseo Number(x) || 0)
+    sec = max(0.0, raw - CREDIT_ANCHOR["sec"]) if anchored else max(0.0, raw)
+    base = CREDIT_ANCHOR["usd"] if anchored else 0.0
+    return {"usd": base + sec / 60 * LIVE_PRICE_PER_MIN, "limit": CREDIT_LIMIT_USD, "cycle": c["key"],
+            "start": c["start"], "reset_at": c["reset_at"], "sec": sec, "base": base, "anchored": anchored}
+
+
+def _usd_text(usd):
+    """달러 → "16.83" — Paseo toFixed(2) 와 같게(실제 이진값 기준, 한가운데면 올림 — live_cost_text 와 같은 방법)."""
+    return str(decimal.Decimal(float(usd)).quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP))
+
+
+def credit_text(credit):
+    """"$16.83 / $100" (Paseo creditText)."""
+    return f"${_usd_text(credit['usd'])} / ${credit['limit']}"
+
+
+def credit_days(credit):
+    """주기의 첫날·마지막 날(한국 날짜 date) — 사용량 창 "OpenAI 크레딧 11월 18일 ~ 12월 17일"."""
+    return (credit["start"] + _KST).date(), (credit["reset_at"] + _KST - timedelta(days=1)).date()
+
+
 def voice_label(voice_name, used=None, price_text="{}", usage_text="{}", language="ko", time_text="{}"):
     """설정 창 목소리 칸 글 — "Zephyr · Chirp 3 HD · 100만 자 30달러 (이번 달 PC 앱 12,345자)" (Paseo speechProviders.tsx voiceLabel).
     price_text·usage_text 는 messages.py 문구("100만 자 {}달러", "이번 달 PC 앱 {}자"). used 가 None 이면 괄호를 뺀다.
@@ -324,9 +400,43 @@ def key_mark(key):
     return {"id": hashlib.sha256(k.encode("utf-8")).hexdigest()[:12], "tail": k[-4:]}
 
 
+def _clean_cycles(raw):
+    """키 칸의 크레딧 주기 칸 {"2026-11-18": {"openaiSec": N}} 에서 최근 CREDIT_KEEP_CYCLES 개만(12-03).
+    하나라도 틀린 모양이면 None(months 와 같은 규칙)."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for cycle, counts in raw.items():
+        if not isinstance(cycle, str) or not _CYCLE_RE.match(cycle):
+            return None
+        clean = _clean_counts(counts)
+        if clean is None:
+            return None
+        out[cycle] = clean
+    _prune_cycles(out)
+    return out
+
+
+def _prune_cycles(cycles):
+    for old in sorted(cycles)[:-CREDIT_KEEP_CYCLES]:
+        del cycles[old]
+
+
+def _add_cycle(entry, kind, amount, now=None):
+    """키 칸(entry)의 이번 크레딧 주기 칸에 노을 과금 초를 더한다(Paseo countUsage 12-03 — 크레딧은 OpenAI 조직 것이라 키 칸에만).
+    CREDIT_KINDS 가 아니면 아무것도 안 한다."""
+    if kind not in CREDIT_KINDS:
+        return
+    cycles = entry.setdefault("cycles", {})
+    c = cycles.setdefault(credit_cycle(now)["key"], {})
+    c[kind] = _number(c.get(kind, 0) + amount)
+    _prune_cycles(cycles)
+
+
 def _clean_keys(raw):
-    """{"<id>":{"tail":"…","months":{...}}} 에서 올바른 칸만. 하나라도 틀린 모양이면 None(통째로 받지 않음 — months 와 같은 규칙).
-    키 칸마다 최근 13달만 두고, 달이 하나도 없는 키 칸은 뺀다."""
+    """{"<id>":{"tail":"…","months":{...},"cycles":{...}}} 에서 올바른 칸만. 하나라도 틀린 모양이면 None(통째로 받지 않음 —
+    months 와 같은 규칙). 키 칸마다 최근 13달만 두고, 달이 하나도 없는 키 칸은 뺀다.
+    cycles(12-03 크레딧 주기 칸)는 있을 때만 — 다시 쓸 때 사라지지 않게 그대로 지킨다(최근 CREDIT_KEEP_CYCLES 개)."""
     if not isinstance(raw, dict):
         return None
     out = {}
@@ -339,8 +449,15 @@ def _clean_keys(raw):
         months = _clean_months(entry.get("months"))
         if months is None:
             return None
+        cycles = None
+        if "cycles" in entry:
+            cycles = _clean_cycles(entry["cycles"])
+            if cycles is None:
+                return None
         if months:
             out[kid] = {"tail": tail, "months": months}
+            if cycles:
+                out[kid]["cycles"] = cycles
     return out
 
 
@@ -416,6 +533,7 @@ class UsageCounter:
                     entry["tail"] = key["tail"]
                     em = entry["months"].setdefault(month, {})
                     em[kind] = _number(em.get(kind, 0) + chars)
+                    _add_cycle(entry, kind, chars, now)        # 노을 과금 초는 크레딧 주기 칸에도(12-03 요청 fc27a821)
                 for kid in list(keys or ()):
                     _prune_months(keys[kid]["months"])
                     if not keys[kid]["months"]:
@@ -455,6 +573,16 @@ class UsageCounter:
             return dict(months.get(month, {}))
         keys = _adopt_keys(months, keys, billing_month(now), key) or {}
         return dict(keys.get(key["id"], {}).get("months", {}).get(month, {}))
+
+    def cycle_seconds(self, key, cycle=None, now=None):
+        """그 키(key_mark)의 크레딧 주기 칸 노을 과금 초(12-03) — 이 앱 몫, 실시간. 기록·키 칸·주기 칸이 없으면 0."""
+        if key is None:
+            return 0
+        cycle = cycle or credit_cycle(now)["key"]
+        with self._lock:
+            _months, keys = _read_usage(self.path)
+        entry = (keys or {}).get(key["id"], {})
+        return _number(entry.get("cycles", {}).get(cycle, {}).get("openaiSec", 0))
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -546,6 +674,7 @@ class ExtensionReports:
                 em = entry["months"].setdefault(month, {})
                 em[RELAY_KIND] = _number(em.get(RELAY_KIND, 0) + seconds)
                 _prune_months(entry["months"])
+                _add_cycle(entry, RELAY_KIND, seconds, now)    # 크레딧 주기 칸에도(12-03 요청 fc27a821 — Paseo 가 "크롬 확장" 주기 몫으로 읽음)
             item["label"], item["updatedAt"] = RELAY_LABEL, stamp
             sources[RELAY_SOURCE] = item
             if len(sources) > EXTENSION_MAX_SOURCES:   # accept 와 같은 규칙 — 방금 쓴 이 칸은 가장 새것이라 남는다
@@ -604,11 +733,46 @@ def _clean_paseo_keys(raw, extra):
     return out
 
 
+def _clean_cycle_sec(raw):
+    """{"<key id>": 초} 에서 올바른 칸만. 하나라도 틀린 모양이면 None."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for kid, sec in raw.items():
+        if not isinstance(kid, str) or not _KEY_ID_RE.match(kid):
+            return None
+        if isinstance(sec, bool) or not isinstance(sec, (int, float)) or sec != sec or not 0 <= sec <= _COUNT_MAX:
+            return None
+        out[kid] = _number(sec)
+    return out
+
+
+def _clean_paseo_credit(data):
+    """Paseo 합계 파일 맨 위 크레딧 칸(12-03, tts.ts exportUsageAll) → {"cycle", "keys": {id: 초}, "sources": {출처: {id: 초}}}.
+    credit.keys = 그 주기 key 별 노을 과금 초(모든 출처 합 — "PC 읽기 앱"·"크롬 확장" 포함), sources = creditSources(출처별).
+    없거나 하나라도 틀린 모양이면 None — 이 앱 몫을 갈라낼 수 없어 크레딧의 Paseo·확장 몫을 모름으로 본다."""
+    credit = data.get("credit")
+    if not isinstance(credit, dict) or not isinstance(credit.get("cycle"), str) or not _CYCLE_RE.match(credit["cycle"]):
+        return None
+    keys = _clean_cycle_sec(credit.get("keys"))
+    raw_sources = data.get("creditSources", {})
+    if keys is None or not isinstance(raw_sources, dict):
+        return None
+    sources = {}
+    for name, sec in raw_sources.items():
+        clean = _clean_cycle_sec(sec)
+        if not isinstance(name, str) or clean is None:
+            return None
+        sources[name] = clean
+    return {"cycle": credit["cycle"], "keys": keys, "sources": sources}
+
+
 def read_paseo_usage(month=None, path=PASEO_USAGE_ALL_PATH):
     """Paseo 합계 파일을 읽는다. 반환 dict 의 state:
     "ok"(이번 달 값 — total·sources·stale·updatedAt, 키별 칸이 올바르면 keys 도 — _clean_paseo_keys) ·
     "missing"(파일 없음) · "broken"(못 읽음·모양 틀림) ·
-    "other_month"(다른 달 파일 — Paseo 데몬이 이번 달에 아직 안 내보냄. 지난달 값을 이번 달로 보이지 않는다)."""
+    "other_month"(다른 달 파일 — Paseo 데몬이 이번 달에 아직 안 내보냄. 지난달 값을 이번 달로 보이지 않는다).
+    "ok"·"other_month" 에는 크레딧 칸이 올바르면 credit 도(12-03 — 결제 달과 따로 가는 값이라 주기 이름으로 따로 맞춰 본다)."""
     month = month or billing_month()
     data = _read_json(path)
     if data is None:
@@ -616,8 +780,12 @@ def read_paseo_usage(month=None, path=PASEO_USAGE_ALL_PATH):
     if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("month"), str):
         return {"state": "broken"}
     updated = data.get("updatedAt") if isinstance(data.get("updatedAt"), str) else ""
+    credit = _clean_paseo_credit(data)
     if data["month"] != month:
-        return {"state": "other_month", "month": data["month"], "updatedAt": updated}
+        result = {"state": "other_month", "month": data["month"], "updatedAt": updated}
+        if credit is not None:
+            result["credit"] = credit
+        return result
     total = _clean_counts(data.get("total"))
     if total is None:
         return {"state": "broken"}
@@ -632,6 +800,8 @@ def read_paseo_usage(month=None, path=PASEO_USAGE_ALL_PATH):
     keyed = _clean_paseo_keys(data.get("keys"), data.get("extra"))
     if keyed is not None:
         result["keys"] = keyed
+    if credit is not None:
+        result["credit"] = credit
     return result
 
 
@@ -719,6 +889,34 @@ def pill_row(summary, kind):
     return {"kind": kind, "name": KIND_NAME.get(kind, kind), "price": price, "free": free, "paseo": None,
             "app": 0, "extension": 0, "total": 0, "left": free, "over": 0 if free is not None else None,
             "cost": 0.0 if (free is not None and price is not None) or kind in TIME_KINDS else None}
+
+
+def credit_for(key_id, month, month_row, paseo, app_cycle_sec, now=None):
+    """OpenAI key 의 이번 크레딧 주기 금액(12-03 요청 fc27a821) → (credit_of 결과, Paseo 몫을 아는가).
+    이 앱 몫은 지금 원칙대로 자기 파일에서 실시간으로 넣고, Paseo 합계 안의 이 앱 사본은 뺀다(두 번 더하지 않게 — Paseo 합계는
+    1분마다 늦게 쓰인다).
+    - 출발점 주기: month_sec = month_row["total"] = summarize 의 openaiSec 줄(그 key 의 Paseo 몫 + 이 앱 실시간 + 확장 몫).
+      Paseo 공식의 keys[id].counts(세 곳 전체 = paseo + "PC 읽기 앱" + "크롬 확장")에서 이 앱 사본만 실시간 값으로 바꾼 것과 같다.
+    - 그 밖: cycle_sec = credit.keys[id] − creditSources["PC 읽기 앱"][id] + app_cycle_sec(이 앱 파일의 그 key 이번 주기 칸).
+      합계 파일의 credit.cycle 이 지금 주기가 아니거나 칸이 없으면 이 앱 몫만, Paseo 몫은 모름(알약 " · Paseo 빠짐").
+    month_row = pill_row(summary, "openaiSec"), paseo = read_paseo_usage 결과."""
+    c = credit_cycle(now)
+    month_known = month_row.get("paseo") is not None
+    cr = paseo.get("credit")
+    if cr is not None and cr["cycle"] == c["key"]:
+        others = cr["keys"].get(key_id, 0) - cr["sources"].get(PASEO_APP_LABEL, {}).get(key_id, 0)
+        cycle_sec, cycle_known = max(0, others) + (app_cycle_sec or 0), True
+    else:
+        cycle_sec, cycle_known = app_cycle_sec or 0, False
+    credit = credit_of(key_id, month, month_row.get("total", 0), cycle_sec, now)
+    return credit, (month_known if credit["anchored"] else cycle_known)
+
+
+def credit_pill_text(credit, known, no_paseo):
+    """크레딧 알약 글 "gpt-live-1.1 $16.83 / $100" (Paseo creditPillText) → (글, 경고 — 100달러를 넘음 = 빨강).
+    no_paseo = Paseo 몫을 모를 때 붙이는 글(messages.py pill_no_paseo — 다른 알약과 같은 원칙)."""
+    text = f"{CREDIT_PILL_NAME} {credit_text(credit)}" + ("" if known else no_paseo)
+    return text, credit["usd"] > credit["limit"]
 
 
 # ════════════════════════════════════════════════════════════════════

@@ -1,0 +1,26 @@
+{
+  "direction": "inbound",
+  "request_id": "fc27a821-97cf-41b2-9357-0ad247b5fee8",
+  "envelope": {
+    "protocol": "peer_mail/1",
+    "type": "request",
+    "request_id": "fc27a821-97cf-41b2-9357-0ad247b5fee8",
+    "attempt_id": "afbb8e9c-72af-451f-b4a8-fb7f29a675b3",
+    "conversation_id": "319f0adb-ba8a-4e52-83b0-bac081f25883",
+    "sender_host": "PC",
+    "sender_root": "F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+    "sender_project": "Claude State Bar",
+    "recipient_host": "PC",
+    "recipient_root": "F:\\workspace\\EtcProject\\ElectronProject\\BluemingReadAloud",
+    "recipient_project": "BluemingReadAloud",
+    "intent": "change_request",
+    "header_version": 1,
+    "created_at": "2026-12-03T04:28:42.979Z",
+    "body_sha256": "f2cc6dc25bfad6cfab8b583a60193f24083a0016cb9a2eebab36e7aa42986353",
+    "body": "[수정 요청] OpenAI 노을 금액을 OpenAI 크레딧 주기 기준으로 맞춰 주세요 — Paseo 상태바 플러그인 12-03 배포와 같은 기준\n\n## 배경 (리규형님 12-03 결정)\n- 리규형님은 매월 17일에 OpenAI 크레딧 $100 을 받아 그 안에서만 씁니다. 노을 금액을 보는 목적 = 크레딧을 넘지 않게 하기.\n- 그래서 노을 금액은 Google 결제 달(태평양 1일)이 아니라 크레딧 주기로 셉니다: 한국 시각 18일 0시 ~ 다음 달 18일 0시. 주기 이름 = 시작한 한국 날짜 \"YYYY-MM-18\" (예: 2026-11-18, 2026-12-18).\n- 이번 주기(2026-11-18 ~ 12-17)는 OpenAI 대시보드의 11-18~12-03 총 지출 $16.83 에서 출발합니다. 그 순간(12-03 12:52 KST) Paseo 합계의 key d815a191c4d0 12월 openaiSec = 7,342초($6.12)였고, 리규형님 말씀대로 $6.12 는 버리고 $16.83 을 씁니다.\n- 화면 모양: \"gpt-live-1.1 $16.83 / $100\" (리규형님 버튼 \"금액 옆에 $100 같이\"), $100 을 넘으면 빨강. Paseo 마우스 설명은 \"OpenAI 크레딧 11월 18일 ~ 12월 17일\" · \"대시보드 $16.83 + 노을 n분 n초\" · 초기화 \"12월 18일 … 0:00 · 한국 0시\".\n\n## Paseo 쪽 바뀐 것 (12-03 13:17 PC 배포, 서버도 같은 날)\n코드: paseo-plugins/claude-state-bar/shared/presentation/speech.ts 의 creditCycle · CREDIT_ANCHOR · creditOf, server/presentation/tts.ts 의 keyedCycleSec · readReadAloudCycle.\n1. 합계 파일 C:/Users/bluec/.paseo/claude-state-bar/tts-usage-all.json 맨 위에 새 칸 둘 (기존 칸·모양은 그대로, 종류 이름 새로 없음):\n   - \"credit\": { \"cycle\": \"2026-11-18\", \"keys\": { \"<key id>\": <이번 주기 노을 과금 초, 모든 출처 합> } }\n   - \"creditSources\": { \"<출처 이름>\": { \"<key id>\": <초> } }  (PC · 서버 셋 · \"<서버> 대표님\" · \"PC 대표님\" · \"PC 읽기 앱\" · \"크롬 확장\")\n   주의: 이번 주기의 credit.keys 는 Paseo 배포 뒤 몫만이라 이번 주기 금액에는 쓰지 않습니다(아래 공식).\n2. Paseo daemon 사용량 파일의 keys[id].cycles[\"YYYY-MM-18\"].openaiSec 에 노을 초를 같이 더합니다(최근 3 주기만 보관). months 칸은 그대로.\n\n## 금액 공식 (Paseo creditOf 와 똑같이)\n- now 의 주기 = 한국 날짜가 18일 이상이면 그달 18일, 아니면 지난달 18일.\n- 주기 == \"2026-11-18\" 이고 key id == \"d815a191c4d0\" 이고 결제 달(태평양) == \"2026-12\" 이면:\n  usd = 16.83 + max(0, keys[\"d815a191c4d0\"].counts.openaiSec − 7342) / 60 × 0.05\n  (counts = 세 곳 전체. 크레딧은 OpenAI 조직 총액이라 Paseo 몫(paseo)이 아니라 counts)\n- 그 밖: usd = (credit.cycle == 지금 주기 ? credit.keys[id] : 0) / 60 × 0.05\n- 한도 100, usd > 100 이면 빨강.\n\n## 요청 (컨펌 없이 수정 — 리규형님 사전 승인)\nA. 이 앱의 노을 pill (설정 화면에 노을 금액이 보이면 그것도)을 위 공식·모양 \"gpt-live-1.1 $16.83 / $100\" 으로. 초기화 시각 표시가 있으면 노을은 크레딧 주기(한국 18일 0시). Google 종류는 지금 그대로.\n   - 이 앱 자기 실시간 몫을 더하던 방식은 그쪽 기존 원칙대로 판단해 주세요(Paseo 합계는 1분 늦음). 출발점 주기엔 counts 에 이 앱 몫이 이미 들어 있으니 두 번 더하지 않게.\nB. 이 앱이 노을 과금 초를 세는 곳(이 앱 파일 %APPDATA%/BluemingReadAloud/tts-usage.json, 창구 몫 tts-usage-extension.json 의 출처 pc-app-noeul-relay)에서 keys[OpenAI key id].cycles[\"YYYY-MM-18\"].openaiSec 도 같이 더해 주세요(months 칸은 그대로). Paseo 가 이 칸을 읽어 다음 주기(12-18~)부터 credit 합에 넣습니다. 지금은 칸이 없어 0 으로 읽힙니다.\nC. 시험 추가. commit · 빌드 · 설치는 하지 말고 리규형님 몫으로 남겨 주세요.\n\n결과로 바꾼 파일 목록과, A 에서 실시간 몫을 어떻게 처리했는지 알려 주세요.",
+    "approval": "preapproved",
+    "approved_at": "2026-12-03T04:28:05.489Z"
+  },
+  "from": "peer_mail:PC:F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+  "received_at": "2026-12-03T04:41:37.702Z"
+}

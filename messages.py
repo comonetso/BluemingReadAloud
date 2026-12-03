@@ -624,6 +624,26 @@ messages = {
         "en": "Billed seconds that OpenAI reports for each session, collected by the three apps (since Dec 2 — earlier character "
               "counts are not included). The amount is an estimate at $0.05 per minute; the OpenAI billing page is the authority."
     },
+    # OpenAI 크레딧 주기(12-03 Claude State Bar 요청 fc27a821 — Paseo 마우스 설명과 같은 세 줄). OpenAI 목소리일 때 사용량 창 맨 위
+    # {첫 달}{첫 날}{끝 달}{끝 날}{"$16.83 / $100"}
+    "usage_credit_cycle": {
+        "ko": "OpenAI 크레딧 {}월 {}일 ~ {}월 {}일 — {}",
+        "en": "OpenAI credit {}/{} – {}/{} — {}"
+    },
+    # 출발점 주기 — {대시보드 "$16.83"} + {출발점 뒤 노을 과금 시간}
+    "usage_credit_detail_anchor": {
+        "ko": "    대시보드 {} + 노을 {}",
+        "en": "    Dashboard {} + Noeul {}"
+    },
+    "usage_credit_detail": {
+        "ko": "    노을 {}",
+        "en": "    Noeul {}"
+    },
+    # {이 PC 시각 "12-18 00:00"}
+    "usage_credit_reset": {
+        "ko": "    초기화 {} (한국 시각 18일 0시)",
+        "en": "    Resets {} (the 18th, 0:00 Korea time)"
+    },
     "usage_refresh": {
         "ko": "새로고침",
         "en": "Refresh"

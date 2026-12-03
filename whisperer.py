@@ -3244,12 +3244,31 @@ def show_usage_dialog(anchor=None, near=None):
         end = tts_usage.month_start_utc(tts_usage.next_month(month))
         ttk.Label(body, text=get_msg("usage_period").format(_usage_time_text(start), _usage_time_text(end))).grid(
             row=row, column=0, columnspan=columns, sticky="w", pady=(2, 0 if key_id else 12))
+        credit = summary.get("credit") if openai_basis else None   # OpenAI 크레딧 주기(12-03 요청 fc27a821)
         if key_id:
             # 어느 키 몫인지 — 키 끝 네 자리는 이 창에만(2026-11-13 리규형님 버튼 "사용량 창에만"; 알약은 그대로)
             row += 1
             basis = "usage_key_basis_openai" if openai_basis else "usage_key_basis"
             ttk.Label(body, text=get_msg(basis).format(key_tail)).grid(
-                row=row, column=0, columnspan=columns, sticky="w", pady=(2, 12))
+                row=row, column=0, columnspan=columns, sticky="w", pady=(2, 0 if credit else 12))
+        if credit:
+            # 노을 금액은 결제 달이 아니라 크레딧 주기(한국 18일 0시) — Paseo 마우스 설명과 같은 세 줄
+            # "OpenAI 크레딧 11월 18일 ~ 12월 17일" · "대시보드 $16.83 + 노을 n분 n초" · 초기화 "12월 18일 0:00 · 한국 0시"
+            first, last = tts_usage.credit_days(credit)
+            cycle_text = get_msg("usage_credit_cycle").format(first.month, first.day, last.month, last.day,
+                                                               tts_usage.credit_text(credit))
+            if not summary["credit_known"]:
+                cycle_text += get_msg("pill_no_paseo")
+            noeul = tts_usage.live_duration_text(credit["sec"], current_language)
+            detail = (get_msg("usage_credit_detail_anchor").format(f"${credit['base']:.2f}", noeul) if credit["anchored"]
+                      else get_msg("usage_credit_detail").format(noeul))
+            reset = get_msg("usage_credit_reset").format(_usage_time_text(credit["reset_at"]))
+            over = credit["usd"] > credit["limit"]
+            for i, (text, style) in enumerate(((cycle_text, "danger" if over else None), (detail, None), (reset, None))):
+                row += 1
+                opts = {"bootstyle": style} if style else {}
+                ttk.Label(body, text=text, **opts).grid(
+                    row=row, column=0, columnspan=columns, sticky="w", pady=(2, 12 if i == 2 else 0))
 
         row += 1
         heads = ("usage_col_kind", "usage_col_paseo", "usage_col_app", "usage_col_extension",
@@ -3261,7 +3280,11 @@ def show_usage_dialog(anchor=None, near=None):
             row += 1
             name = k["name"] + (f" ({get_msg('voice_price').format(k['price'])})" if k["price"] else "")
             amount = lambda v, kind=k["kind"]: _usage_amount_text(kind, v)   # 과금 초 줄은 시간 글(12-02)
-            if k["kind"] in tts_usage.TIME_KINDS:
+            if k["kind"] in tts_usage.TIME_KINDS and credit:
+                # 노을 금액은 크레딧 주기 값 하나만 보인다(12-03 요청 fc27a821 — 결제 달 어림값과 둘이 보이지 않게)
+                left = tts_usage.credit_text(credit)
+                style = "danger" if credit["usd"] > credit["limit"] else None
+            elif k["kind"] in tts_usage.TIME_KINDS:
                 left, style = get_msg("usage_time_cost").format(tts_usage.live_cost_text(k["total"])), None
             elif k["free"] is None:
                 left, style = "—", None
@@ -3439,6 +3462,12 @@ def _usage_summary(month):
                                   key_id=key["id"] if key else None, shown=shown)
     summary["key_provider"] = provider
     summary["key_tail"] = key["tail"] if key else None
+    # 노을 금액 = OpenAI 크레딧 주기(12-03 Claude State Bar 사전 승인 요청 fc27a821 — Paseo creditOf 와 같은 공식).
+    # 이 앱 몫은 지금처럼 자기 파일에서 실시간(tts_usage.credit_for). OpenAI 키가 없으면 None — 화면은 예전대로(Paseo 와 같게)
+    summary["credit"], summary["credit_known"] = None, False
+    if provider == "openai" and key:
+        summary["credit"], summary["credit_known"] = tts_usage.credit_for(
+            key["id"], month, tts_usage.pill_row(summary, "openaiSec"), paseo, tts_usage_counter.cycle_seconds(key))
     return paseo, ext_rows, summary
 
 
@@ -3449,6 +3478,9 @@ def _usage_pill_text():
     kind = tts_usage.usage_kind(tts_voice_name)
     if kind == "openai":
         kind = "openaiSec"     # 노을은 과금 초로 센다(12-02 요청 186ff84b) — 옛 글자 칸은 보이지 않는다
+    if kind == "openaiSec" and summary.get("credit"):
+        # 크레딧 주기 금액 "gpt-live-1.1 $16.83 / $100", 100달러를 넘으면 빨강(12-03 요청 fc27a821)
+        return tts_usage.credit_pill_text(summary["credit"], summary["credit_known"], get_msg("pill_no_paseo"))
     row = tts_usage.pill_row(summary, kind)
     texts = {k: get_msg("pill_" + k) for k in ("under", "over", "plain", "no_paseo", "time")}
     return tts_usage.pill_text(row, summary["paseo_known"], texts, language=current_language)
