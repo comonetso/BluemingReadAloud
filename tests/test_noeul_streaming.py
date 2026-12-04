@@ -470,7 +470,9 @@ class HeldConnections:
                 event = json.loads(value)
                 self.sent.append(event['type'])
                 if event['type'] == 'session.instructions.append':
-                    self.text = event['content'].partition(': ')[2]
+                    # 읽을 글 = 지시문 ": " 뒤(12-04 부터 한국어는 「」로 감싼다 — 요청 3129c989)
+                    text = event['content'].partition(': ')[2]
+                    self.text = text[1:-1] if text.startswith('「') and text.endswith('」') else text
                 if event['type'] == 'session.close' and not self.session_closed:
                     self.session_closed = True
                     with owner.lock:

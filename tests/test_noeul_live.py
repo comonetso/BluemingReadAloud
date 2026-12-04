@@ -36,8 +36,14 @@ def audio(pcm):
     return {"type": "session.output_audio.delta", "delta": base64.b64encode(pcm).decode("ascii")}
 
 
-def said(text):
-    return {"type": "session.output_transcript.delta", "delta": text}
+def said(text, start_ms=None, end_ms=None):
+    """받아쓴 글 조각. start_ms·end_ms = 세션 타임라인 시간표(2026-12-04 — 없으면 칸을 넣지 않는다)."""
+    event = {"type": "session.output_transcript.delta", "delta": text}
+    if start_ms is not None:
+        event["start_ms"] = start_ms
+    if end_ms is not None:
+        event["end_ms"] = end_ms
+    return event
 
 
 STARTED = {"type": "session.started"}
@@ -158,8 +164,9 @@ class TestReadNoeul(unittest.TestCase):
         self.assertNotIn("input", start)        # 11-18 판: 읽을 글은 시작에 넣지 않는다
         read = next(e for e in conn.sent if e["type"] == "session.instructions.append")
         self.assertIsNone(read["delegation_id"])
-        self.assertEqual(read["content"], "응답하지 말고 지금 바로 다음 한국어 글을 정확히 그대로 처음부터 끝까지 한 번 "
-                                          "소리 내어 읽은 뒤 침묵하라: " + TEXT)
+        # 12-04 읽을 글을 「」로 감싼다(요청 3129c989 — Paseo liveReadPrompt 글자 그대로)
+        self.assertEqual(read["content"], "응답하지 말고 지금 바로 다음 「」 안의 한국어 글을 정확히 그대로 처음부터 끝까지 한 번 "
+                                          "소리 내어 읽은 뒤 침묵하라: 「" + TEXT + "」")
         pump = next(e for e in conn.sent if e["type"] == "session.input_audio.append")
         self.assertEqual(base64.b64decode(pump["audio"]), bytes(4800))
         self.assertEqual(conn.headers, {"Authorization": "Bearer sk-test"})
@@ -195,9 +202,10 @@ class TestReadNoeul(unittest.TestCase):
         # active_seconds 를 연결마다 한 번 알린다. 닫기 대기는 따로 도는 일(run_closer) — 시험은 바로 돌린다
         billed = []
         closed = {"type": "session.closed", "usage": {"seconds": 9.0, "active_seconds": 6.5, "paused_seconds": 0}}
+        # 시간표가 없어 마지막 소리(2.4) 뒤 1.5초 = 3.9 에 끝 — session.closed 는 그 뒤(닫기 대기 중)에 온다
         script = BASE + [(2.45, said("안녕하세요 반갑습니다")),
                          (2.5, {"type": "session.usage.updated", "usage": {"seconds": 3.0, "active_seconds": 2.0}})] \
-            + quiet_after(2.55, 3.5) + [(3.6, closed), (3.7, {"type": "session.usage.updated", "usage": {"active_seconds": 99}})]
+            + quiet_after(2.55, 3.9) + [(4.0, closed), (4.1, {"type": "session.usage.updated", "usage": {"active_seconds": 99}})]
         pcm, conn, logs, err = run(script, on_billed=billed.append, close_delay=3.0, run_closer=lambda fn: fn())
         self.assertIsNone(err)
         self.assertEqual(pcm, QUIET * 2 + LOUD * 2 + QUIET * 2)     # 소리는 그대로(닫기 대기는 결과에 영향 없음)
@@ -228,12 +236,51 @@ class TestReadNoeul(unittest.TestCase):
         self.assertEqual(len(run.attempts.conns), 2)
         self.assertEqual(billed, [1.25, 2.0])
 
-    def test_done_transcript_ends_after_short_quiet(self):
-        # 받아쓴 글이 원문과 같아지면 0.3초 조용 → 끝. 결과 = 첫 소리 앞 두 조각 ~ 끝 소리 뒤 두 조각(Paseo slice(first-2, last+3))
+    def test_done_without_timeline_waits_long_quiet(self):
+        # 12-04 Paseo: 다 읽어도 0.3초 조용으로 끝내지 않는다(LIVE_END_QUIET_DONE 없앰). 받아쓴 글에 시간표가 없으면 끝 위치를
+        # 모르니 마지막 실제 소리(2.4) 뒤 1.5초 안전망. 결과 = 첫 소리 앞 두 조각 ~ 끝 소리 뒤 두 조각(Paseo slice(first-2, last+3))
+        self.assertFalse(hasattr(noeul_live, "LIVE_END_QUIET_DONE_S"))
+        self.assertEqual((noeul_live.LIVE_END_QUIET_S, noeul_live.LIVE_TAIL_MARGIN_MS), (1.5, 300))
         pcm, conn, logs, err = run(BASE + [(2.45, said("안녕하세요 반갑습니다"))] + quiet_after(2.55, 5))
         self.assertIsNone(err)
-        self.assertEqual(pcm, QUIET * 2 + LOUD * 2 + QUIET * 2)    # 2.55·2.65 무음까지 받고 2.7 에 끝
+        self.assertEqual(pcm, QUIET * 2 + LOUD * 2 + QUIET * 2)
+        self.assertAlmostEqual(run.clock.now, 3.9, delta=0.06)
         self.assertEqual(logs, [])
+
+    def test_tail_kept_until_punctuation_end_plus_margin(self):
+        # 12-04 Paseo(요청 3129c989): 받아쓴 글이 첫 소리 전에 다 와 있고(짧은 글), 말 중간에 0.5초 쉼("습니다"의 ㅂ) 뒤
+        # 마지막 "니다"가 온다. 예전 0.3초 규칙이면 쉼에서 닫아 끝 소리를 버렸다.
+        # 소리 조각 n 번째(0 부터)의 위치 = n × 100ms. 첫 받아쓴 조각 start 200 ↔ 첫 실제 소리(2.3 = 300ms) → offset 100.
+        # 낱말 조각의 end_ms(400)는 쓰지 않는다 — 문장부호 조각 end 1000 + offset 100 + 여유 300 = 1400ms 까지 받고 닫는다
+        sink = []
+        script = BASE[:4] + [(2.25, said("안녕하세요 반갑습니다", 200, 400)),
+                             (2.3, audio(LOUD)), (2.4, audio(LOUD)), (2.45, said(".", 900, 1000))] \
+            + quiet_after(2.5, 2.95) + [(3.0, audio(LOUD))] + quiet_after(3.1, 5)
+        pcm, conn, logs, err = run(script, sink=sink.append)
+        self.assertIsNone(err)
+        # 앞 무음 둘 · 소리 둘 · 쉼 다섯 · 끝 소리 · 끝 위치(1400) 앞 무음 셋(1100·1200·1300) — 1400 조각은 받지 않는다
+        self.assertEqual(pcm, QUIET * 2 + LOUD * 2 + QUIET * 5 + LOUD + QUIET * 3)
+        self.assertEqual(b"".join(sink), QUIET + LOUD * 2 + QUIET * 5 + LOUD + QUIET * 3)
+        self.assertAlmostEqual(run.clock.now, 3.3, delta=0.01)          # 1.5초 안전망(4.5)보다 먼저
+        self.assertEqual(logs, [])
+
+    def test_extra_speech_cut_where_it_starts(self):
+        # 다 읽은 뒤 글자가 있는 조각 = 덧붙인 말 → 그 말의 start_ms + offset 위치에서 자른다(12-04 Paseo — 예전엔 받아쓰는 순간).
+        # 이번엔 받아쓴 글이 첫 소리 뒤(2.45)에 온다 — 첫 소리 위치 300 − start 200 = offset 100. "아버지가" start 900 → 1000ms
+        script = BASE + [(2.45, said("안녕하세요 반갑습니다", 200, 400)), (2.5, audio(QUIET)), (2.6, audio(QUIET)),
+                         (2.7, audio(QUIET)), (2.75, said("아버지가", 900, 1100)), (2.8, audio(LOUD)), (2.9, audio(QUIET)),
+                         (3.0, audio(LOUD)), (3.1, audio(LOUD))]
+        pcm, conn, logs, err = run(script)
+        self.assertIsNone(err)
+        # 원문 끝 소리(2.8 = 800ms)와 그 뒤 무음(900ms)까지 — 덧붙인 말 소리(1000ms~)는 받지 않는다
+        self.assertEqual(pcm, QUIET * 2 + LOUD * 2 + QUIET * 3 + LOUD + QUIET)
+        self.assertAlmostEqual(run.clock.now, 2.9, delta=0.01)          # 900ms 조각을 받아 위치가 1000 에 이른 순간
+        self.assertEqual(logs, [f"[노을] 글을 다 읽은 뒤 덧붙인 말을 잘라냄 — 원문 {len(TEXT)}자"])
+
+    def test_timeline_ms_takes_numbers_only(self):
+        self.assertEqual([noeul_live.timeline_ms(v) for v in (1600, 1.5, 0)], [1600.0, 1.5, 0.0])
+        for bad in (None, True, "1600", float("nan"), float("inf"), [1600]):
+            self.assertIsNone(noeul_live.timeline_ms(bad), bad)
 
     def test_different_transcript_waits_long_quiet_and_logs_lengths(self):
         # 첫머리는 맞고(첫머리 판정 통과) 뒤가 달라 "다 읽음"이 안 됨 → 1.5초 조용할 때까지
@@ -245,6 +292,7 @@ class TestReadNoeul(unittest.TestCase):
         self.assertGreaterEqual(conn.types().count("session.input_audio.append"), 30)
 
     def test_extra_speech_after_done_is_cut(self):
+        # 시간표가 없으면 덧붙인 말이 받아써지는 순간 끝(Paseo "offset·start_ms 가 없으면 바로")
         script = BASE + [(2.45, said("안녕하세요 반갑습니다")), (2.5, audio(QUIET)), (2.55, said("아버지가")),
                          (2.6, audio(LOUD)), (2.7, audio(LOUD))]
         pcm, conn, logs, err = run(script)

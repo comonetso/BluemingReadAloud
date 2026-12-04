@@ -15,11 +15,15 @@
   2) session.started 를 받으면 입력 쪽 무음을 0.1초마다 session.input_audio.append(안 보내면 말을 시작하지 않는다 — 11-17),
      읽을 글은 session.instructions.append 로 "정확히 그대로 읽어라"와 함께 한 번(11-17 판의 시작 input·commentary 는
      노을이 지시문까지 읽고 독백을 덧붙여 11-18 에 바뀌었다)
-  3) session.output_audio.delta 를 모은다. 표본 절댓값 600 초과 조각만 실제 소리. 소리 끝 신호가 없어서 실제 소리 뒤
-     1.5초 조용하면 끝 — 받아쓴 글(session.output_transcript.delta)이 원문을 다 읽었으면 0.3초만 조용해도 끝,
-     다 읽은 뒤 새 말이 받아써지면 덧붙인 말이라 바로 끊는다
+  3) session.output_audio.delta 를 모은다. 표본 절댓값 600 초과 조각만 실제 소리. 소리 끝 신호가 없어서
+     끝 판정(2026-12-04 Paseo 판 — Claude State Bar 사전 승인 요청 3129c989, 아래 _read_once 주석):
+     받아쓴 글(session.output_transcript.delta)의 시간표(start_ms·end_ms)를 받은 소리 누적 위치와 맞춰, 원문을 다 읽은 뒤
+     오는 문장부호 조각의 끝 + 0.3초 위치까지 받고 닫는다. 다 읽은 뒤 새 말이 받아써지면 덧붙인 말이라 그 말이 시작하는
+     위치에서 자른다. 시간표가 없거나 다 읽기 전이면 실제 소리 뒤 1.5초 조용할 때 끝(안전망). 예전(11-18~12-03)의
+     "다 읽은 뒤 0.3초 조용이면 끝"은 받아쓴 글이 소리보다 먼저 와서 끝 소리를 잘라 없앴다
   4) 끝나면 session.close. 닫을 때의 context_injection_incomplete 오류는 무해. 결과는 첫 소리 앞 두 조각 ~ 끝 소리 뒤 두 조각
-     (Paseo chunks.slice(first - 2, last + 3) — 조각 하나가 약 0.1초라 앞뒤 무음이 약 0.2초씩 남는다)
+     (Paseo chunks.slice(first - 2, last + 3) — 조각 하나가 약 0.1초라 앞뒤 무음이 약 0.2초씩 남는다). 끝 위치를 알면
+     그 안의 조용한 조각까지 넣고 그 다음 한 조각(slice(first - 2, max(last, …꼬리) + 2))
   5) 다시 시도(Paseo 11-18 — 24번 재현에서 입을 열지 않음 1번 · 지시문을 바꿔 말함 1번): 7초 안에 실제 소리가 없거나,
      받아쓴 글 첫 세 글자가 원문 첫머리와 다르거나(원문이 한글 세 글자로 시작할 때만 · 첫 소리 뒤 1.5초 안에 못 모으면
      견주지 않음), 연결·서버 오류면 그 연결을 닫고 새 연결로 — 처음 포함 세 번, 시작까지 합쳐 30초. 마지막 시도는 남은
@@ -41,6 +45,7 @@ import bisect
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import secrets
@@ -87,8 +92,14 @@ def extension_voice(raw):
     return raw if isinstance(raw, str) and raw in EXTENSION_VOICES else LIVE_VOICE
 LIVE_RATE = 24_000                # 라이브 웹소켓 기본 형식 PCM 16비트 한 채널 24kHz
 LIVE_LOUD = 600                   # 이보다 큰 표본이 있는 조각만 실제 소리(Paseo LIVE_LOUD)
-LIVE_END_QUIET_S = 1.5            # 실제 소리 뒤 이만큼 조용하면 다 읽은 것(Paseo LIVE_END_QUIET_MS)
-LIVE_END_QUIET_DONE_S = 0.3       # 받아쓴 글이 원문을 다 읽은 뒤엔 이만큼만(Paseo LIVE_END_QUIET_DONE_MS)
+LIVE_END_QUIET_S = 1.5            # 실제 소리 뒤 이만큼 조용하면 끝 — 노을이 멈췄거나 받아쓴 글 시간표가 없을 때의 안전망(Paseo LIVE_END_QUIET_MS)
+# 2026-12-04 Paseo(Claude State Bar 사전 승인 요청 3129c989 — 리규형님 "마지막 '니다'를 안 읽고 끝남 · '동작을'에서 끝나 버림"):
+# 예전엔 받아쓴 글이 원문과 같아지면 0.3초 조용에도 끝냈다(LIVE_END_QUIET_DONE_S, 없앰). 그런데 받아쓴 글은 소리보다 먼저 다 온다
+# (Paseo 실측: 14자 글 전부가 첫 소리 0.1초 뒤 도착, 소리는 2.3초 더) — 말 중간 쉼·"습니다"의 ㅂ 에서 닫아 실제 소리를 0.9초까지 버렸다.
+# 이제 받아쓴 글 조각의 start_ms·end_ms(세션 타임라인)를 받은 소리 누적 위치와 맞춘다(첫 받아쓴 조각 start ↔ 첫 실제 소리).
+# 🔴 낱말 조각의 시간표는 그 낱말이 시작되는 쪽 0.2초라 쓰면 안 된다("없습니다" 1600~1800 → 소리 끝보다 0.6~0.8초 앞).
+# 다 읽은 뒤 따로 오는 문장부호 조각(마침표·쉼표)의 end_ms 는 실제 소리 끝과 22번 모두 ±0.2초 — 그 위치 + 이 여유까지 받고 닫는다
+LIVE_TAIL_MARGIN_MS = 300         # (Paseo LIVE_TAIL_MARGIN_MS — 받은 소리 위치·시간표가 ms 라 ms 로 둔다)
 LIVE_START_LIMIT_S = 30.0         # 다시 시도까지 합쳐 이 안에 읽기를 시작하지 않으면 실패(Paseo LIVE_START_LIMIT_MS)
 # 다시 시도(Paseo 11-18 — 같은 지시 24번 재현에서 입을 열지 않음 1번 · 원문 대신 지시문을 바꿔 말함 1번, 정상 첫 반응 1.8~4.3초)
 LIVE_REPLY_S = 7.0                # 연결을 열고 이 안에 실제 소리가 없으면 다시 시도(Paseo LIVE_REPLY_MS)
@@ -177,8 +188,11 @@ def live_instructions(lang):
 
 
 def live_read_prompt(text, lang):
+    """읽을 글을 넘기는 지시(Paseo liveReadPrompt). 2026-12-04 한국어는 읽을 글을 「」로 감싼다(요청 3129c989) — 짧은 글
+    ("지침 줄 수는 그대로입니다." 15자)을 노을이 아예 안 읽는 일이 잦았다(Paseo 실측 지금 지시문 27번 중 3번 무응답 ↔ 「」 27번 중
+    0번, 「」를 소리 내 읽은 적 0). 영어 지시문은 그대로."""
     if lang == "ko":
-        return f"응답하지 말고 지금 바로 다음 한국어 글을 정확히 그대로 처음부터 끝까지 한 번 소리 내어 읽은 뒤 침묵하라: {text}"
+        return f"응답하지 말고 지금 바로 다음 「」 안의 한국어 글을 정확히 그대로 처음부터 끝까지 한 번 소리 내어 읽은 뒤 침묵하라: 「{text}」"
     return (f"Without responding, immediately read the following {LANGUAGE_NAMES[lang]} text aloud exactly and in full, "
             f"once, then fall silent: {text}")
 
@@ -206,6 +220,15 @@ def read_all(spoken, text):
     plain = LIVE_PLAIN.sub("", text)
     said = LIVE_PLAIN.sub("", spoken)
     return len(plain) >= 12 and len(said) >= len(plain) * 0.8 and said.endswith(plain[-12:])
+
+
+def timeline_ms(value):
+    """받아쓴 글 조각의 start_ms·end_ms → ms 숫자, 쓸 수 없으면 None(Paseo Number(…) 가 유한하지 않을 때).
+    숫자만 받는다 — OpenAI 는 숫자로 보낸다(Paseo 12-04 실측 기록의 받아쓴 조각 878개 모두 숫자). JS Number 는 null 을 0 으로
+    읽지만 여기선 None 으로 둔다(시간표 없음 = 1.5초 안전망)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
 
 
 def pcm_peak(pcm):
@@ -691,7 +714,16 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
 def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, deadline, reply_s, check, last, cancelled, sink,
                on_billed=None, run_closer=_start_closer):
     """한 번의 시도(Paseo liveRead). reply_s 안에 실제 소리가 없으면 다시 시도, check 면 받아쓴 글 첫머리를 원문과 견준다.
-    다시 시도할 일이면 _Retry, 마지막 시도거나 끊겼으면 NoeulError."""
+    다시 시도할 일이면 _Retry, 마지막 시도거나 끊겼으면 NoeulError.
+    끝(2026-12-04 Paseo 판, 요청 3129c989 — 판정 순서까지 Paseo liveRead 그대로):
+      - 받은 소리 조각마다 누적 위치 pos(ms, 1ms = 48바이트)와 그 조각의 시작 위치(chunk_at)를 둔다
+      - offset = 첫 실제 소리 조각의 시작 위치 − 첫 받아쓴 조각의 start_ms(어느 쪽이 먼저 오든 둘 다 생기는 순간)
+      - 받아쓴 글이 원문과 같아지면(read_all) complete 만 켠다 — 끝 위치는 이때 정하지 않는다. 짧은 글은 받아쓴 글이 첫 소리
+        전에 다 와 있으므로 실제 소리 조각이 올 때도 본다
+      - complete 뒤 문장부호만 있는 받아쓴 조각 → cut_at = end_ms + offset + LIVE_TAIL_MARGIN_MS. 받은 위치가 cut_at 에 이르면
+        닫고, cut_at 이후에 시작하는 조각은 받지 않는다. 닫을 때 보관한 조용한 조각 중 cut_at 앞의 것은 모두 넘긴다
+      - complete 뒤 글자가 있는 조각(덧붙인 말) → 그 조각 start_ms + offset 에서 자른다(시간표가 없으면 바로 끝)
+      - 마지막 실제 소리 뒤 1.5초 조용하면 끝(시간표가 없거나 다 읽기 전의 안전망)"""
     begin = clock()
     sent = False
 
@@ -709,12 +741,24 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
     send = lambda event: conn.send_text(json.dumps(event, ensure_ascii=False))
     plain = LIVE_PLAIN.sub("", text)
     chunks = []
+    chunk_at = []     # 각 조각이 받은 소리 누적의 몇 ms 에서 시작하나 — 라이브는 말하지 않을 때도 무음 조각을 흘려 세션 타임라인과 나란히 간다
     first = last_loud = -1
     last_loud_at = 0.0
     spoken = ""
     started = complete = False
     checking = check
-    pending, held = [], []
+    pending = []
+    held = []         # 실제 소리 뒤 아직 넘기지 않은 조용한 조각(chunks 번호) — 중간 쉼이면 다음 소리와 같이, 끝이면 끝 위치까지
+    # 받아쓴 글 시간표(12-04) — pos 받은 소리 누적(ms) · tr_start 첫 받아쓴 글 start_ms · offset 소리 위치 − 세션 시각 ·
+    # cut_at 이 위치에 이르면 끝
+    pos = 0.0
+    tr_start = offset = cut_at = None
+
+    def cut_by(at):
+        """끝낼 위치를 정한다(이미 있으면 더 이른 쪽). 이미 그만큼 받았으면 참 = 바로 끝(Paseo cutBy)."""
+        nonlocal cut_at
+        cut_at = at if cut_at is None else min(cut_at, at)
+        return pos >= cut_at
 
     # Paseo server/presentation/tts.ts:341-347, 372-375, 397-407:
     # 앞 무음 한 조각, 중간 무음은 다음 소리와, 끝 무음 한 조각. 확인 전 소리는 재시도 때 버린다.
@@ -756,9 +800,8 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
                 break
             if checking and check_until is not None and now >= check_until:
                 pass_head()     # 첫 소리 뒤 1.5초 — 받아쓴 글이 모자라 못 견줌, 그냥 넘긴다
-            quiet = LIVE_END_QUIET_DONE_S if complete else LIVE_END_QUIET_S
-            if last_loud >= 0 and now - last_loud_at >= quiet:
-                break     # 다 읽음
+            if last_loud >= 0 and now - last_loud_at >= LIVE_END_QUIET_S:
+                break     # 마지막 실제 소리 뒤 1.5초 조용 — 안전망(Paseo armQuiet)
             if started and now >= next_pump:
                 send({"type": "session.input_audio.append", "audio": _SILENCE_B64})
                 next_pump = now + PUMP_S
@@ -766,7 +809,7 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
             if first < 0:
                 wake = min(wake, begin + reply_s)
             if last_loud >= 0:
-                wake = min(wake, last_loud_at + quiet)
+                wake = min(wake, last_loud_at + LIVE_END_QUIET_S)
             if started:
                 wake = min(wake, next_pump)
             if checking and check_until is not None:
@@ -798,30 +841,53 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
                     piece = base64.b64decode(event["delta"])
                 except ValueError:
                     continue
+                at = pos
+                pos += len(piece) / (LIVE_RATE / 500)     # 16비트 한 채널 24kHz — 1ms = 48바이트
+                if cut_at is not None and at >= cut_at:
+                    break     # 원문 끝(또는 덧붙인 말) 뒤 조각은 받지 않는다
                 chunks.append(piece)
+                chunk_at.append(at)
+                index = len(chunks) - 1
                 if pcm_peak(piece) > LIVE_LOUD:
                     if first < 0:
-                        first = len(chunks) - 1
+                        first = index
+                        if tr_start is not None:
+                            offset = at - tr_start     # 받아쓴 글은 첫 소리보다 약 0.1초 먼저 온다
                         for pre in chunks[max(0, first - 1):first]:
-                            deliver(pre)
+                            deliver(pre)     # 앞 무음 0.1초만(이음매 빈 시간 줄임)
                         if checking:
                             check_until = clock() + LIVE_CHECK_WAIT_S
                     else:
-                        for pause in held:
-                            deliver(pause)
+                        for i in held:
+                            deliver(chunks[i])
                     held.clear()
                     deliver(piece)
-                    last_loud = len(chunks) - 1
+                    last_loud = index
                     last_loud_at = clock()
+                    if not complete and read_all(spoken, text):
+                        complete = True     # 짧은 글은 받아쓴 글이 첫 소리 전에 다 와 있다
                 elif first >= 0:
-                    held.append(piece)
+                    held.append(index)
+                if cut_at is not None and pos >= cut_at:
+                    break
             elif kind == "session.output_transcript.delta" and isinstance(event.get("delta"), str):
                 delta = event["delta"]
+                start_ms, end_ms = timeline_ms(event.get("start_ms")), timeline_ms(event.get("end_ms"))
                 if complete:
-                    if LIVE_PLAIN.sub("", delta):
-                        log(f"[노을] 글을 다 읽은 뒤 덧붙인 말을 잘라냄 — 원문 {len(text)}자")
+                    if not LIVE_PLAIN.sub("", delta):
+                        # 문장부호 조각 — 노을이 문장을 끝내는 자리. 그 끝 + 여유까지 받고 닫는다(LIVE_TAIL_MARGIN_MS 위 주석)
+                        if offset is not None and end_ms is not None and cut_by(end_ms + offset + LIVE_TAIL_MARGIN_MS):
+                            break
+                        continue
+                    # 덧붙인 말 — 그 말이 시작하는 소리 위치에서 자른다(시간표가 없으면 바로)
+                    log(f"[노을] 글을 다 읽은 뒤 덧붙인 말을 잘라냄 — 원문 {len(text)}자")
+                    if offset is None or start_ms is None or cut_by(start_ms + offset):
                         break
                     continue
+                if start_ms is not None and tr_start is None:
+                    tr_start = start_ms
+                    if first >= 0:
+                        offset = chunk_at[first] - start_ms
                 spoken += delta
                 if checking:
                     said = LIVE_PLAIN.sub("", spoken)
@@ -855,10 +921,14 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
         raise fail("no_audio", retry=True)
     if spoken and not same_words(spoken, text):
         log(f"[노을] 원문과 다르게 읽음 — 원문 {len(text)}자 · 읽은 글 {len(spoken)}자")
-    pass_head()
-    for tail in held[:1]:
-        deliver(tail)
-    return b"".join(chunks[max(0, first - 2): last_loud + 3])
+    pass_head()     # 받아쓴 글이 모자라 못 견준 짧은 글 — 쥐고 있던 소리를 넘긴다
+    # 끝 위치를 알면 그 안의 조용한 조각(작게 끝나는 "니다" 포함)은 다 넘기고, 모르면 끝 무음 0.1초만
+    # (앞뒤 0.5초가 겹쳐 이음매마다 끊겨 들렸다 — Paseo 11-18)
+    cut = cut_at
+    tail = [i for i in held if chunk_at[i] < cut] if cut is not None else held[:1]
+    for i in tail:
+        deliver(chunks[i])
+    return b"".join(chunks[max(0, first - 2): max([last_loud, *tail]) + 2 if cut is not None else last_loud + 3])
 
 
 # ════════════════════════════════════════════════════════════════════

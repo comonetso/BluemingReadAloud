@@ -33,10 +33,12 @@
 # OpenAI 크레딧 주기 (2026-12-03 Claude State Bar 사전 승인 요청 fc27a821 — Paseo speech.ts creditCycle·CREDIT_ANCHOR·creditOf ·
 # tts.ts countUsage cycles·keyedCycleSec 와 같게):
 #   - 리규형님은 매월 17일에 OpenAI 크레딧 100달러를 받아 그 안에서만 쓴다. 노을 금액은 결제 달이 아니라 크레딧 주기로 센다 —
-#     한국 시각 18일 0시 ~ 다음 달 18일 0시, 이름 = 시작한 한국 날짜 "2026-11-18"(credit_cycle).
-#   - 노을 과금 초를 셀 때 키 칸에 "cycles":{"2026-11-18":{"openaiSec":N}} 도 같이 더한다(최근 3 주기). months 는 그대로.
-#     Paseo 가 이 앱 파일·확장 파일(대신 읽기 칸)의 이 칸을 읽어 다음 주기(12-18~)부터 크레딧 합에 넣는다.
-#   - 이번 주기(11-18 ~ 12-17)는 대시보드 16.83달러에서 출발한다(CREDIT_ANCHOR — 그 순간 Paseo 합계 12월 7,342초).
+#     한국 시각 17일 오후 5시 ~ 다음 달 17일 오후 5시(= 태평양 표준시 17일 0시), 이름 = 시작한 날짜 "2026-11-17"(credit_cycle).
+#     2026-12-04 경계를 옮겼다(Claude State Bar 사전 승인 요청 3129c989 — 리규형님 "17일 오후 5시가 맞을 듯", 대시보드 11-17~12-04
+#     $23.34 ↔ 우리 $23.15). 12-03 엔 한국 18일 0시, 주기 이름 "2026-11-18"이었다.
+#   - 노을 과금 초를 셀 때 키 칸에 "cycles":{"2026-11-17":{"openaiSec":N}} 도 같이 더한다(최근 3 주기). months 는 그대로.
+#     Paseo 가 이 앱 파일·확장 파일(대신 읽기 칸)의 이 칸을 읽어 다음 주기(12-17 17시~)부터 크레딧 합에 넣는다.
+#   - 이번 주기(11-17 ~ 12-17)는 대시보드 16.83달러에서 출발한다(CREDIT_ANCHOR — 그 순간 Paseo 합계 12월 7,342초, 값은 12-04 에도 그대로).
 #   - 알약 "gpt-live-1.1 $16.83 / $100", 100달러를 넘으면 빨강(credit_pill_text). 이 앱 몫은 지금처럼 자기 파일에서 실시간(credit_for).
 #
 # ⚠️ 여기 숫자는 세 곳이 스스로 센 값이다. 이 기능을 넣기 전에 쓴 양·다른 프로그램이 같은 키로 쓴 양은 빠진다.
@@ -62,7 +64,9 @@ USAGE_KEEP_MONTHS = 13            # 지난해 같은 달까지 (Paseo USAGE_KEEP
 # 186ff84b — 리규형님 "사용량을 보는 목적이 과금 확인인데 글자 수로는 할 수 없다", Paseo 와 같은 칸 이름).
 # openai = 11-18~12-02 에 센 글자 수 — 더 늘리지 않고 화면에서도 쓰지 않는다(HIDDEN_KINDS, 지난 값은 지우지 않음 — 리규형님 버튼
 # "오늘부터 초로 새로 세기"). 같은 날 오전엔 그 글자 칸을 "OpenAI" 줄로 보였다(요청 2d72423f).
-KIND_NAME = {"chirp3hd": "Chirp 3 HD", "wavenet": "WaveNet", "openai": "OpenAI", "openaiSec": "OpenAI"}
+# 2026-12-04 이름표를 Paseo USAGE_KIND_NAME 그대로 "gpt-live-1.1"(Claude State Bar 사전 승인 요청 ebc1abe9 — 리규형님 "PC앱 사용량칸도
+# 파세오와 동일하게"). 그 전엔 "OpenAI"(12-02 "맞출지는 따로"). 설정 창 목소리 라벨은 따로 만든다(voice_label — 영향 없음)
+KIND_NAME = {"chirp3hd": "Chirp 3 HD", "wavenet": "WaveNet", "openai": "gpt-live-1.1", "openaiSec": "gpt-live-1.1"}
 KIND_PRICE = {"chirp3hd": 30, "wavenet": 4}
 KIND_FREE = {"chirp3hd": 1_000_000, "wavenet": 4_000_000}
 SHOWN_KINDS = ("chirp3hd", "wavenet")   # 요금 화면에 늘 보이는 종류(그 밖은 값이 있을 때만) — Google 키 기준일 때
@@ -72,12 +76,16 @@ TIME_KINDS = ("openaiSec",)             # 값이 초인 종류 — 시간·금�
 LIVE_PRICE_PER_MIN = 0.05               # GPT-Live Active 분당 달러(Paseo LIVE_PRICE_PER_MIN)
 # OpenAI 크레딧 주기(12-03 요청 fc27a821) — 값은 모두 Paseo shared/presentation/speech.ts · server/presentation/tts.ts 그대로
 CREDIT_LIMIT_USD = 100                  # 한 주기 크레딧(Paseo CREDIT_LIMIT_USD) — 넘으면 알약 빨강
-CREDIT_RESET_DAY = 18                   # 한국 시각 이날 0시에 새 주기(Paseo CREDIT_RESET_DAY)
+CREDIT_RESET_DAY = 17                   # 이날 한국 시각 CREDIT_RESET_HOUR_KST 시에 새 주기(Paseo CREDIT_RESET_DAY — 12-04 18 → 17)
+CREDIT_RESET_HOUR_KST = 17              # 한국 17시 = 태평양 표준시 0시(Paseo CREDIT_RESET_HOUR_KST, 12-04)
+# 한국 시각에서 경계 시각만큼 당긴 시계 — 이 시계의 날짜가 17일로 넘어가는 순간이 한국 17일 17시(Paseo CREDIT_SHIFT_MS = (9 − 17)시간)
+_CREDIT_SHIFT = timedelta(hours=9 - CREDIT_RESET_HOUR_KST)
 CREDIT_KEEP_CYCLES = 3                  # 키 칸마다 남기는 주기 수(Paseo CREDIT_KEEP_CYCLES)
 CREDIT_KINDS = ("openaiSec",)           # 주기 칸에도 더하는 종류(Paseo countUsage — 노을 과금 초만)
 # 이번 주기 출발점(Paseo CREDIT_ANCHOR — 12-03 12:52 리규형님 "현재 $6.12 는 무시하고 $16.83 에서 출발"):
-# 그 순간 이 key 의 12월 과금 초 합계 7,342초를 OpenAI 대시보드 11-18~12-03 총 지출 16.83달러에 맞춘다
-CREDIT_ANCHOR = {"cycle": "2026-11-18", "key_id": "d815a191c4d0", "month": "2026-12", "sec": 7342, "usd": 16.83}
+# 그 순간 이 key 의 12월 과금 초 합계 7,342초를 OpenAI 대시보드 11-18~12-03 총 지출 16.83달러에 맞춘다.
+# cycle 은 12-04 경계를 17일로 옮기며 "2026-11-18" → "2026-11-17"(값은 그대로 — Paseo 리규형님 버튼 "출발값 그대로")
+CREDIT_ANCHOR = {"cycle": "2026-11-17", "key_id": "d815a191c4d0", "month": "2026-12", "sec": 7342, "usd": 16.83}
 CREDIT_PILL_NAME = "gpt-live-1.1"       # 크레딧 알약 이름표(Paseo USAGE_KIND_NAME.openaiSec — 요청 fc27a821 화면 모양)
 _KST = timedelta(hours=9)
 # OpenAI 목소리 화면 이름(라이브 목소리 이름 → 언어별). 한국어 = Paseo OPENAI_VOICE_NAMES, 영어는 이 앱이 붙인 이름(12-02)
@@ -102,7 +110,7 @@ RELAY_KIND = "openaiSec"
 _COUNT_MAX = 10 ** 10             # 한 칸 값 상한 — 이보다 크면 잘못 보낸 값으로 보고 받지 않는다
 
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
-_CYCLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")   # 크레딧 주기 이름 "2026-11-18"(12-03)
+_CYCLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")   # 크레딧 주기 이름 "2026-11-17"(12-03 · 12-04 부터 17일)
 # 종류 이름 — 소문자·숫자(11-01 확장과 맞춘 규격) + 12-02 노을 과금 초 칸 openaiSec 하나(Paseo 와 같은 이름). 소문자만 받던 때는
 # openaiSec 칸 하나로 기록 전체(이 앱 파일·Paseo 합계 파일 keys)를 깨진 것으로 봤다. 다른 대문자 이름은 지금처럼 거절한다
 _KIND_RE = re.compile(r"^(?:[a-z0-9]{1,16}|openaiSec)$")
@@ -240,20 +248,21 @@ def live_cost_text(sec):
 
 
 # ════════════════════════════════════════════════════════════════════
-# OpenAI 크레딧 주기 — 한국 시각 18일 0시마다 (12-03 요청 fc27a821, Paseo speech.ts 와 같게)
+# OpenAI 크레딧 주기 — 한국 시각 매월 17일 오후 5시마다 (12-03 요청 fc27a821 · 12-04 경계 옮김 3129c989, Paseo speech.ts 와 같게)
 # ════════════════════════════════════════════════════════════════════
 
 def credit_cycle(now=None):
-    """크레딧 주기 {"key": "2026-11-18", "start": UTC datetime, "reset_at": UTC datetime} (Paseo creditCycle).
-    key = 시작한 한국 날짜 — 한국 날짜가 18일 이상이면 그달 18일, 아니면 지난달 18일. reset_at = 다음 주기 시작(한국 18일 0시)."""
-    kst = _as_utc(now) + _KST
-    y, m = kst.year, kst.month
-    if kst.day < CREDIT_RESET_DAY:
+    """크레딧 주기 {"key": "2026-11-17", "start": UTC datetime, "reset_at": UTC datetime} (Paseo creditCycle).
+    한국 시각을 경계 시각만큼 당긴 시계(_CREDIT_SHIFT)의 날짜가 17일 이상이면 그달 17일, 아니면 지난달 17일이 주기 이름.
+    start·reset_at = 그 주기 시작과 다음 주기 시작(한국 17일 17시 = 태평양 표준시 17일 0시)."""
+    shifted = _as_utc(now) + _CREDIT_SHIFT
+    y, m = shifted.year, shifted.month
+    if shifted.day < CREDIT_RESET_DAY:
         y, m = (y - 1, 12) if m == 1 else (y, m - 1)
     ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
-    start = datetime(y, m, CREDIT_RESET_DAY, tzinfo=_UTC) - _KST
-    reset_at = datetime(ny, nm, CREDIT_RESET_DAY, tzinfo=_UTC) - _KST
-    return {"key": f"{y:04d}-{m:02d}-{CREDIT_RESET_DAY:02d}", "start": start, "reset_at": reset_at}
+    start = datetime(y, m, CREDIT_RESET_DAY, tzinfo=_UTC) - _CREDIT_SHIFT
+    reset_at = datetime(ny, nm, CREDIT_RESET_DAY, tzinfo=_UTC) - _CREDIT_SHIFT
+    return {"key": f"{y}-{m:02d}-{CREDIT_RESET_DAY}", "start": start, "reset_at": reset_at}
 
 
 def _credit_anchored(cycle_key, key_id, month):
@@ -264,7 +273,7 @@ def _credit_anchored(cycle_key, key_id, month):
 def credit_of(key_id, month, month_sec, cycle_sec, now=None):
     """그 key 의 이번 주기 크레딧 (Paseo creditOf). month = 지금 결제 달(태평양), month_sec = 그 key 의 그 결제 달 과금 초 합계,
     cycle_sec = 그 key 의 이번 주기 칸 과금 초 합계.
-    출발점(주기 2026-11-18 · key d815a191c4d0 · 결제 달 2026-12)이면 16.83 + max(0, month_sec − 7342)초 값, 그 밖엔 cycle_sec 값.
+    출발점(주기 2026-11-17 · key d815a191c4d0 · 결제 달 2026-12)이면 16.83 + max(0, month_sec − 7342)초 값, 그 밖엔 cycle_sec 값.
     반환 {"usd","limit","cycle","start","reset_at","sec"(값에 든 노을 초 — 출발점 뒤 몫),"base"(출발값, 그 밖엔 0),"anchored"}."""
     c = credit_cycle(now)
     anchored = _credit_anchored(c["key"], key_id, month)
@@ -291,8 +300,9 @@ def credit_text(credit):
 
 
 def credit_days(credit):
-    """주기의 첫날·마지막 날(한국 날짜 date) — 사용량 창 "OpenAI 크레딧 11월 18일 ~ 12월 17일"."""
-    return (credit["start"] + _KST).date(), (credit["reset_at"] + _KST - timedelta(days=1)).date()
+    """주기의 첫날·마지막 날(한국 날짜 date) — 사용량 창 "OpenAI 크레딧 11월 17일 ~ 12월 17일" (Paseo creditRange:
+    첫날 = 주기 이름의 날짜, 마지막 날 = 다음 주기 시작 1ms 전의 한국 날짜 — 12-04 경계가 17일 17시라 시작·끝 모두 17일)."""
+    return (credit["start"] + _KST).date(), (credit["reset_at"] - timedelta(milliseconds=1) + _KST).date()
 
 
 def voice_label(voice_name, used=None, price_text="{}", usage_text="{}", language="ko", time_text="{}"):
@@ -401,7 +411,7 @@ def key_mark(key):
 
 
 def _clean_cycles(raw):
-    """키 칸의 크레딧 주기 칸 {"2026-11-18": {"openaiSec": N}} 에서 최근 CREDIT_KEEP_CYCLES 개만(12-03).
+    """키 칸의 크레딧 주기 칸 {"2026-11-17": {"openaiSec": N}} 에서 최근 CREDIT_KEEP_CYCLES 개만(12-03).
     하나라도 틀린 모양이면 None(months 와 같은 규칙)."""
     if not isinstance(raw, dict):
         return None
@@ -862,8 +872,8 @@ def pill_text(row, paseo_known, texts, language="ko"):
     """사용량 알약 글 (2026-11-01 리규형님 버튼 "글자·무료분, 넘으면 달러"). row = summarize 의 kinds 한 줄.
     texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자", "no_paseo": " · Paseo 빠짐",
     "time": "{} {} · 약 {}"} (messages.py pill_*). 반환 (글, 경고 여부) — 경고 = 무료분을 넘음(빨강).
-    과금 초 줄(openaiSec, 12-02)은 "OpenAI 12분 34초 · 약 $0.63" — Paseo usagePillText 와 같은 모양(리규형님 버튼 "시간과 금액
-    둘 다", 무료분·빨강 없음). 이름표는 이 앱 "OpenAI"(Paseo "gpt-live-1.1" — 맞출지는 리규형님이 따로 정함)."""
+    과금 초 줄(openaiSec, 12-02)은 "gpt-live-1.1 12분 34초 · 약 $0.63" — Paseo usagePillText 와 같은 글(리규형님 버튼 "시간과 금액
+    둘 다", 무료분·빨강 없음. 이름표는 12-04 부터 Paseo 와 같은 "gpt-live-1.1" — 요청 ebc1abe9). OpenAI 키가 없어 크레딧을 못 셀 때만 쓴다."""
     if row["kind"] in TIME_KINDS:
         text = texts["time"].format(row["name"], live_duration_text(row["total"], language), live_cost_text(row["total"]))
         return text + ("" if paseo_known else texts["no_paseo"]), False
@@ -917,6 +927,77 @@ def credit_pill_text(credit, known, no_paseo):
     no_paseo = Paseo 몫을 모를 때 붙이는 글(messages.py pill_no_paseo — 다른 알약과 같은 원칙)."""
     text = f"{CREDIT_PILL_NAME} {credit_text(credit)}" + ("" if known else no_paseo)
     return text, credit["usd"] > credit["limit"]
+
+
+_KO_WEEKDAY = "월화수목금토일"
+_EN_WEEKDAY = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_EN_MONTH = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _clock_text(dt, language, two_digit):
+    """시각 글 — ko 는 Paseo 가 쓰는 Intl ko-KR 12시간제 그대로: "오후 5:00", 두 자리면 "오후 05:00", 0시 = "오전 12:00"
+    (12-04 node toLocaleTimeString 실측). en 은 "5:00 PM"."""
+    h12 = dt.hour % 12 or 12
+    hour = f"{h12:02d}" if two_digit else str(h12)
+    if language == "en":
+        return f"{hour}:{dt.minute:02d} {'AM' if dt.hour < 12 else 'PM'}"
+    return f"{'오전' if dt.hour < 12 else '오후'} {hour}:{dt.minute:02d}"
+
+
+def _month_day(day, language):
+    """date → "11월 17일" (Paseo creditRange 의 ko-KR month long·day numeric) / en "Nov 17"."""
+    return f"{_EN_MONTH[day.month - 1]} {day.day}" if language == "en" else f"{day.month}월 {day.day}일"
+
+
+def _parse_time(value):
+    """Paseo 합계 파일 updatedAt("2026-12-04T08:30:18.860Z") → UTC datetime, 못 읽으면 None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return _as_utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
+    except (ValueError, TypeError):
+        return None
+
+
+def credit_lines(credit, known, key_tail, updated_at, texts, now=None, language="ko"):
+    """사용량 창 맨 위 크레딧 줄(12-04 Claude State Bar 사전 승인 요청 ebc1abe9 — 리규형님 "PC앱 사용량칸도 파세오와 동일하게").
+    Paseo client/speechUsageButton.tsx presentation()(노을 크레딧일 때)·creditRange()·resetLines() 의 글과 순서 그대로:
+      "읽기 사용량 — gpt-live-1.1" · "키 끝 abcd" · "OpenAI 크레딧 11월 17일 ~ 12월 17일" · "대시보드 $16.83 + 노을 n분 n초" ·
+      "모든 기기 합계 · 오후 05:30 기준" · 빈 줄 · "초기화 12월 17일 (목) 오후 5:00" · "12일 23시간 뒤 · 한국 17시"
+    Paseo 는 금액을 머리줄 단추 글(알약)로 보이고 이 줄들은 그 마우스 설명이다 — 이 앱은 창 하나라 알약 글(credit_pill_text)을
+    둘째 줄에 둔다. 출처별·다른 키 줄은 이 창 아래 표·호스트 줄이 이미 보여 줘서 뺀다.
+    known = Paseo 몫을 아는가(credit_for) — 참 "모든 기기 합계", 거짓 "이 기기 몫만(합계가 아직 없거나 오래됨)".
+    updated_at = Paseo 합계 파일 updatedAt(있으면 " · 오후 05:30 기준" — 이 PC 시각, Paseo toLocaleTimeString 처럼).
+    texts = messages.py usage_credit_* + no_paseo (ko 는 Paseo 글자 그대로). now = 남은 시간 기준(시험용).
+    반환 [(글, 모양)] — 모양 "title" 굵게 · "title_danger" 굵게 빨강 · "danger" 빨강 · None. ("", None) = 빈 줄."""
+    now = _as_utc(now)
+    pill, alert = credit_pill_text(credit, known, texts["no_paseo"])
+    lines = [(texts["title_over"] if alert else texts["title"].format(CREDIT_PILL_NAME), "title_danger" if alert else "title"),
+             (pill, "danger" if alert else None)]
+    if key_tail:
+        lines.append((texts["key"].format(key_tail), None))
+    first, last = credit_days(credit)
+    lines.append((texts["cycle"].format(_month_day(first, language), _month_day(last, language)), None))
+    noeul = live_duration_text(credit["sec"], language)
+    # 출발점 주기는 대시보드 금액 + 그 뒤 노을(Paseo: credit.base 가 있으면)
+    lines.append((texts["detail_anchor"].format("$" + _usd_text(credit["base"]), noeul) if credit["base"]
+                  else texts["detail"].format(noeul), None))
+    updated = _parse_time(updated_at)
+    when = texts["when"].format(_clock_text(updated.astimezone(), language, True)) if updated else ""
+    lines.append(((texts["all"] if known else texts["self"]) + when, None))
+    lines.append(("", None))
+    # 초기화 — 한국 시각(Paseo resetLines: timeZone Asia/Seoul) "12월 17일 (목) 오후 5:00"
+    at = credit["reset_at"]
+    kst = at + _KST
+    day = (f"{_EN_WEEKDAY[kst.weekday()]}, {_EN_MONTH[kst.month - 1]} {kst.day}" if language == "en"
+           else f"{kst.month}월 {kst.day}일 ({_KO_WEEKDAY[kst.weekday()]})")
+    lines.append((texts["reset"].format(day, _clock_text(kst, language, False)), None))
+    # 남은 시간 — Paseo Math.max(0, Math.round(분)) · 일이 있으면 "n일 n시간", 시간이 있으면 "n시간 n분", 아니면 "n분"
+    mins = max(0, math.floor((at - now).total_seconds() / 60 + 0.5))
+    d, h, m = mins // 1440, (mins % 1440) // 60, mins % 60
+    left = texts["left_dh"].format(d, h) if d else texts["left_hm"].format(h, m) if h else texts["left_m"].format(m)
+    lines.append((texts["left"].format(left, CREDIT_RESET_HOUR_KST), None))
+    return lines
 
 
 # ════════════════════════════════════════════════════════════════════

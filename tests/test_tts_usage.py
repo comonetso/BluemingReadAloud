@@ -12,7 +12,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -475,13 +475,15 @@ class TestSummarize(unittest.TestCase):
         self.assertEqual((chirp["free"], chirp["left"], chirp["over"]), (1_000_000, 0, 110_000))
         self.assertAlmostEqual(chirp["cost"], 3.3)      # 11만 자 × 30달러 / 100만
         self.assertEqual((wave["total"], wave["left"], wave["over"], wave["cost"]), (16, 3_999_984, 0, 0))
+        # 이름표 = Paseo USAGE_KIND_NAME "gpt-live-1.1"(12-04 요청 ebc1abe9 — 그 전엔 "OpenAI")
         self.assertEqual((oa["name"], oa["paseo"], oa["total"], oa["free"], oa["left"], oa["over"]),
-                         ("OpenAI", 754, 754, None, None, None))
+                         ("gpt-live-1.1", 754, 754, None, None, None))
         self.assertAlmostEqual(oa["cost"], 754 / 60 * 0.05)    # 분당 0.05달러
 
     def test_openai_key_basis_always_shows_openai(self):
         # 12-02 OpenAI 목소리를 고르면 OpenAI 키 칸 기준 — 늘 OpenAI 과금 초 줄(오후 요청 186ff84b), Google 종류는 값이 있을
-        # 때만, 옛 글자 칸 openai 는 숨김. 알약 = "OpenAI 12분 34초 · 약 $0.63"(Paseo usagePillText 모양)
+        # 때만, 옛 글자 칸 openai 는 숨김. 알약 = "gpt-live-1.1 12분 34초 · 약 $0.63"(Paseo usagePillText 글 그대로 — OpenAI 키가
+        # 없어 크레딧을 못 셀 때. 12-04 이름표를 Paseo 와 같게, 요청 ebc1abe9)
         paseo = {"state": "ok", "total": {}, "keys": {"d815a191c4d0": {
             "tail": "abcd", "paseo": {"chirp3hd": 0, "wavenet": 0, "openai": 817, "openaiSec": 600},
             "extension": {"openai": 20, "openaiSec": 33.5}, "hosts": {"PC": {"openaiSec": 125}}}}}
@@ -492,15 +494,15 @@ class TestSummarize(unittest.TestCase):
         self.assertEqual((row["paseo"], row["app"], row["extension"], row["total"]), (600, 120.5, 33.5, 754))
         texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자",
                  "no_paseo": " · Paseo 빠짐", "time": "{} {} · 약 {}"}
-        self.assertEqual(tts_usage.pill_text(row, s["paseo_known"], texts), ("OpenAI 12분 34초 · 약 $0.63", False))
+        self.assertEqual(tts_usage.pill_text(row, s["paseo_known"], texts), ("gpt-live-1.1 12분 34초 · 약 $0.63", False))
         self.assertEqual(tts_usage.pill_text(row, False, dict(texts, time="{} {} · about {}"), language="en"),
-                         ("OpenAI 12m 34s · about $0.63 · Paseo 빠짐", False))
+                         ("gpt-live-1.1 12m 34s · about $0.63 · Paseo 빠짐", False))
         # 이번 달 아무도 안 썼어도 OpenAI 줄은 0 으로 보인다
         empty = tts_usage.summarize({}, {"state": "missing"}, [], "2026-12", key_id="d815a191c4d0",
                                     shown=tts_usage.OPENAI_SHOWN_KINDS)
         self.assertEqual([(k["kind"], k["total"]) for k in empty["kinds"]], [("openaiSec", 0)])
         self.assertEqual(tts_usage.pill_text(tts_usage.pill_row(empty, "openaiSec"), True, texts),
-                         ("OpenAI 0초 · 약 $0.00", False))
+                         ("gpt-live-1.1 0초 · 약 $0.00", False))
 
     def test_paseo_unknown_left_out(self):
         s = tts_usage.summarize({"chirp3hd": 5}, {"state": "missing"}, [], "2026-11")
@@ -623,9 +625,9 @@ class TestBilledSeconds(TempDirCase):
         with open(self.path("tts-usage-extension.json"), encoding="utf-8") as f:
             saved = json.load(f)["sources"][tts_usage.RELAY_SOURCE]
         self.assertEqual(saved["months"], {"2026-12": {"openaiSec": 20}})
-        # 12-03 요청 fc27a821 — 크레딧 주기 칸에도(12-02 14:00 한국 = 주기 2026-11-18)
+        # 12-03 요청 fc27a821 — 크레딧 주기 칸에도(12-02 14:00 한국 = 주기 2026-11-17 — 12-04 경계 17일 17시, 요청 3129c989)
         self.assertEqual(saved["keys"], {self.KEY["id"]: {"tail": self.KEY["tail"], "months": {"2026-12": {"openaiSec": 20}},
-                                                          "cycles": {"2026-11-18": {"openaiSec": 20}}}})
+                                                          "cycles": {"2026-11-17": {"openaiSec": 20}}}})
         self.assertEqual(saved["label"], tts_usage.RELAY_LABEL)
         rows = {row["source"]: row["counts"] for row in r.month_by_source("2026-12")}
         self.assertEqual(rows, {"abcdefgh": {"chirp3hd": 5}, tts_usage.RELAY_SOURCE: {"openaiSec": 20}})
@@ -665,25 +667,34 @@ class TestCreditCycle(TempDirCase):
     """OpenAI 크레딧 주기(12-03 Claude State Bar 사전 승인 요청 fc27a821 — Paseo speech.ts creditCycle·creditOf·creditPillText,
     tts.ts countUsage cycles·keyedCycleSec 와 같게)."""
     KID = "d815a191c4d0"                       # 출발점 key id(Paseo CREDIT_ANCHOR.keyId)
-    NOW = utc("2026-12-03T04:28:00Z")          # 12-03 13:28 한국 — 출발점 주기 2026-11-18, 결제 달 2026-12
-    NEXT = utc("2026-12-20T03:00:00Z")         # 12-20 12:00 한국 — 다음 주기 2026-12-18
+    NOW = utc("2026-12-03T04:28:00Z")          # 12-03 13:28 한국 — 출발점 주기 2026-11-17, 결제 달 2026-12
+    NEXT = utc("2026-12-20T03:00:00Z")         # 12-20 12:00 한국 — 다음 주기 2026-12-17
     KEY = tts_usage.key_mark("sk-fake-openai-key-9999")
 
     def no_paseo(self):
         return messages["pill_no_paseo"]["ko"]
 
     def test_cycle_boundaries(self):
-        # 경계는 한국 18일 0시 = UTC 17일 15:00. 기대값은 Paseo creditCycle 을 그대로 옮긴 JS 와 3,240 시각에서 맞춰 본 계산(12-03)
-        cases = [("2026-12-17T14:59:59Z", "2026-11-18", "2026-11-17T15:00:00Z", "2026-12-17T15:00:00Z"),
-                 ("2026-12-17T15:00:00Z", "2026-12-18", "2026-12-17T15:00:00Z", "2027-01-17T15:00:00Z"),
-                 ("2027-01-05T00:00:00Z", "2026-12-18", "2026-12-17T15:00:00Z", "2027-01-17T15:00:00Z"),
-                 ("2026-01-17T14:59:59Z", "2025-12-18", "2025-12-17T15:00:00Z", "2026-01-17T15:00:00Z"),
-                 ("2026-12-03T03:52:00Z", "2026-11-18", "2026-11-17T15:00:00Z", "2026-12-17T15:00:00Z")]
+        # 경계는 한국 17일 17시 = UTC 17일 08:00 = 태평양 표준시 17일 0시(12-04 요청 3129c989 — 12-03 엔 한국 18일 0시).
+        # 기대값은 Paseo shared/presentation/speech.ts 를 node 로 실제 불러 26,568 시각(2025~2027 매시간 + 달마다 새·옛 경계
+        # ±1ms·±1초)에서 주기 이름·시작·초기화·화면 날짜 범위(creditRange)까지 맞춰 본 값(12-04, 다름 0)
+        cases = [("2026-12-17T07:59:59Z", "2026-11-17", "2026-11-17T08:00:00Z", "2026-12-17T08:00:00Z"),
+                 ("2026-12-17T08:00:00Z", "2026-12-17", "2026-12-17T08:00:00Z", "2027-01-17T08:00:00Z"),
+                 ("2026-12-17T10:00:00Z", "2026-12-17", "2026-12-17T08:00:00Z", "2027-01-17T08:00:00Z"),  # 한국 17일 19시(옛 규칙이면 지난 주기)
+                 ("2027-01-05T00:00:00Z", "2026-12-17", "2026-12-17T08:00:00Z", "2027-01-17T08:00:00Z"),
+                 ("2026-01-17T07:59:59Z", "2025-12-17", "2025-12-17T08:00:00Z", "2026-01-17T08:00:00Z"),
+                 ("2026-12-03T03:52:00Z", "2026-11-17", "2026-11-17T08:00:00Z", "2026-12-17T08:00:00Z")]
         for when, key, start, reset in cases:
             c = tts_usage.credit_cycle(utc(when))
             self.assertEqual((c["key"], c["start"], c["reset_at"]), (key, utc(start), utc(reset)), when)
+        self.assertEqual((tts_usage.CREDIT_RESET_DAY, tts_usage.CREDIT_RESET_HOUR_KST), (17, 17))
+        self.assertEqual(tts_usage.CREDIT_ANCHOR, {"cycle": "2026-11-17", "key_id": self.KID, "month": "2026-12",
+                                                   "sec": 7342, "usd": 16.83})     # 출발값 그대로
+        # 사용량 창 "OpenAI 크레딧 11월 17일 ~ 12월 17일" — 마지막 날 = 초기화 1ms 전의 한국 날짜(Paseo creditRange)
         first, last = tts_usage.credit_days(tts_usage.credit_of(self.KID, "2026-12", 7342, 0, now=self.NOW))
-        self.assertEqual((first.isoformat(), last.isoformat()), ("2026-11-18", "2026-12-17"))
+        self.assertEqual((first.isoformat(), last.isoformat()), ("2026-11-17", "2026-12-17"))
+        # 초기화 줄 = Paseo resetLines "초기화 12월 17일 (목) 오후 5:00"(12-04 요청 ebc1abe9 — test_credit_lines_match_paseo_tooltip)
+        self.assertEqual(messages["usage_credit_reset"]["ko"], "초기화 {} {}")
 
     def test_credit_of_anchor_and_after(self):
         c = tts_usage.credit_of(self.KID, "2026-12", 7342, 999, now=self.NOW)       # 출발점 순간 = 대시보드 값 그대로
@@ -699,7 +710,7 @@ class TestCreditCycle(TempDirCase):
                                    (self.KID, "2026-12", self.NEXT)):
             c = tts_usage.credit_of(key_id, month, 9999, 600, now=now)
             self.assertEqual((tts_usage.credit_text(c), c["base"], c["anchored"]), ("$0.50 / $100", 0, False), (key_id, month))
-        self.assertEqual(tts_usage.credit_of(self.KID, "2026-12", 0, 0, now=self.NEXT)["cycle"], "2026-12-18")
+        self.assertEqual(tts_usage.credit_of(self.KID, "2026-12", 0, 0, now=self.NEXT)["cycle"], "2026-12-17")
 
     def test_pill_text_and_red_over_limit(self):
         c = tts_usage.credit_of(self.KID, "2026-12", 7342, 0, now=self.NOW)
@@ -711,6 +722,69 @@ class TestCreditCycle(TempDirCase):
         self.assertEqual(tts_usage.credit_pill_text(under, True, self.no_paseo()), ("gpt-live-1.1 $99.95 / $100", False))
         self.assertEqual(tts_usage.credit_pill_text(over, True, self.no_paseo()), ("gpt-live-1.1 $100.05 / $100", True))
 
+    @staticmethod
+    def credit_texts(lang="ko"):
+        keys = ("title", "title_over", "key", "cycle", "detail_anchor", "detail", "all", "self", "when", "reset",
+                "left", "left_dh", "left_hm", "left_m")
+        texts = {k: messages["usage_credit_" + k][lang] for k in keys}
+        texts["no_paseo"] = messages["pill_no_paseo"][lang]
+        return texts
+
+    def test_credit_lines_match_paseo_tooltip(self):
+        # 12-04 요청 ebc1abe9 — Paseo client/speechUsageButton.tsx presentation()(노을 크레딧)·creditRange()·resetLines() 글 그대로.
+        # 알약 글은 이 앱 창에선 둘째 줄(Paseo 는 단추 글). 출처별 줄은 이 창 아래 표가 보여 줘서 뺀다
+        c = tts_usage.credit_of(self.KID, "2026-12", 7342 + 1234, 0, now=self.NOW)
+        lines = tts_usage.credit_lines(c, True, "abcd", None, self.credit_texts(), now=self.NOW)
+        self.assertEqual(lines, [("읽기 사용량 — gpt-live-1.1", "title"),
+                                 ("gpt-live-1.1 $17.86 / $100", None),
+                                 ("키 끝 abcd", None),
+                                 ("OpenAI 크레딧 11월 17일 ~ 12월 17일", None),
+                                 ("대시보드 $16.83 + 노을 20분 34초", None),
+                                 ("모든 기기 합계", None),
+                                 ("", None),
+                                 ("초기화 12월 17일 (목) 오후 5:00", None),
+                                 ("14일 3시간 뒤 · 한국 17시", None)])     # 12-03 13:28 → 12-17 17:00
+        # Paseo 몫을 모르면 알약에 " · Paseo 빠짐", 합계 줄은 "이 기기 몫만(…)"
+        lines = tts_usage.credit_lines(c, False, "abcd", None, self.credit_texts(), now=self.NOW)
+        self.assertEqual((lines[1], lines[5]), (("gpt-live-1.1 $17.86 / $100 · Paseo 빠짐", None),
+                                                ("이 기기 몫만(합계가 아직 없거나 오래됨)", None)))
+        # 합계 파일 시각 = 이 PC 시각 두 자리(Paseo toLocaleTimeString ko-KR hour·minute 2-digit)
+        updated = "2026-12-03T04:43:21.500Z"
+        local = tts_usage._parse_time(updated).astimezone()
+        self.assertEqual(tts_usage.credit_lines(c, True, "abcd", updated, self.credit_texts(), now=self.NOW)[5][0],
+                         f"모든 기기 합계 · {tts_usage._clock_text(local, 'ko', True)} 기준")
+        # 100달러를 넘으면 첫 줄 "크레딧 넘음"·알약 빨강. 출발점이 아닌 주기는 "노을 …"만
+        over = tts_usage.credit_of(self.KID, "2026-12", 0, 120_060, now=self.NEXT)
+        lines = tts_usage.credit_lines(over, True, "abcd", None, self.credit_texts(), now=self.NEXT)
+        self.assertEqual(lines[:2], [("읽기 사용량 — 크레딧 넘음", "title_danger"), ("gpt-live-1.1 $100.05 / $100", "danger")])
+        self.assertEqual(lines[3:5], [("OpenAI 크레딧 12월 17일 ~ 1월 17일", None),
+                                      ("노을 " + tts_usage.live_duration_text(120_060), None)])
+        self.assertEqual(lines[7][0], "초기화 1월 17일 (일) 오후 5:00")
+        en = tts_usage.credit_lines(c, True, "abcd", None, self.credit_texts("en"), now=self.NOW, language="en")
+        self.assertEqual([t for t, _ in en], ["Reading usage — gpt-live-1.1", "gpt-live-1.1 $17.86 / $100", "Key ends abcd",
+                                              "OpenAI credit Nov 17 – Dec 17", "Dashboard $16.83 + Noeul 20m 34s",
+                                              "All devices", "", "Resets Thu, Dec 17 5:00 PM", "in 14d 3h · 17:00 Korea time"])
+
+    def test_credit_left_rounding_and_clock_like_paseo(self):
+        # 남은 시간 = Paseo Math.max(0, Math.round(분)) — 한가운데(0.5분)는 올림. 일이 있으면 "n일 n시간", 시간이 있으면 "n시간 n분"
+        c = tts_usage.credit_of(self.KID, "2026-12", 7342, 0, now=self.NOW)
+        reset = c["reset_at"]
+        for before, want in ((timedelta(minutes=90), "1시간 30분 뒤"), (timedelta(minutes=59, seconds=36), "1시간 0분 뒤"),
+                             (timedelta(seconds=30), "1분 뒤"), (timedelta(seconds=29), "0분 뒤"),
+                             (timedelta(days=1, minutes=1), "1일 0시간 뒤"), (-timedelta(minutes=5), "0분 뒤")):
+            line = tts_usage.credit_lines(c, True, None, None, self.credit_texts(), now=reset - before)[-1][0]
+            self.assertEqual(line, want + " · 한국 17시", before)
+        # 키 끝이 없으면 그 줄을 뺀다
+        self.assertEqual(len(tts_usage.credit_lines(c, True, None, None, self.credit_texts(), now=self.NOW)), 8)
+        # 시각 모양 — node toLocaleTimeString("ko-KR") 실측(12-04): 한 자리 "오후 5:00", 두 자리 "오후 05:30", 0시 "오전 12:00"
+        for (h, m), one, two in (((17, 0), "오후 5:00", "오후 05:00"), ((0, 0), "오전 12:00", "오전 12:00"),
+                                 ((12, 5), "오후 12:05", "오후 12:05"), ((9, 0), "오전 9:00", "오전 09:00"),
+                                 ((17, 30), "오후 5:30", "오후 05:30")):
+            at = datetime(2026, 12, 4, h, m)
+            self.assertEqual((tts_usage._clock_text(at, "ko", False), tts_usage._clock_text(at, "ko", True)), (one, two))
+        self.assertIsNone(tts_usage._parse_time("2026-12"))
+        self.assertIsNone(tts_usage._parse_time(None))
+
     def paseo_file(self, **extra):
         # 12-03 13:43 실제 합계 파일의 OpenAI key 칸 숫자(counts 7,342 = paseo 7,245 + PC 읽기 앱 97 + 크롬 확장 0)
         data = {"v": 1, "month": "2026-12", "updatedAt": "2026-12-03T04:43:21Z",
@@ -720,7 +794,7 @@ class TestCreditCycle(TempDirCase):
                                     "paseo": {"chirp3hd": 0, "wavenet": 0, "openai": 0, "openaiSec": 7245},
                                     "sources": {"PC": {"openaiSec": 370}, "Calladmin-Gabia": {"openaiSec": 6875},
                                                 "PC 읽기 앱": {"openaiSec": 97}, "크롬 확장": {"openaiSec": 0}}}},
-                "credit": {"cycle": "2026-11-18", "keys": {}},
+                "credit": {"cycle": "2026-11-17", "keys": {}},
                 "creditSources": {"PC": {}, "PC 읽기 앱": {}, "크롬 확장": {}}}
         data.update(extra)
         os.makedirs(os.path.dirname(self.path("tts-usage-all.json")), exist_ok=True)
@@ -744,7 +818,7 @@ class TestCreditCycle(TempDirCase):
         self.assertEqual((tts_usage.credit_text(c), known), ("$16.83 / $100", False))
 
     def test_next_cycle_uses_credit_keys_minus_app_copy(self):
-        credit = {"cycle": "2026-12-18", "keys": {self.KID: 1300},
+        credit = {"cycle": "2026-12-17", "keys": {self.KID: 1300},
                   "sources": {"PC": {self.KID: 1200}, "PC 읽기 앱": {self.KID: 100}, "크롬 확장": {}}}
         paseo = {"state": "ok", "total": {}, "sources": {}, "stale": [], "updatedAt": "", "credit": credit}
         c, known = self.credit(0, paseo, app_cycle_sec=160, now=self.NEXT)    # 1300 − 100 + 이 앱 실시간 160
@@ -752,21 +826,21 @@ class TestCreditCycle(TempDirCase):
         no_app = dict(credit, sources={"PC": {self.KID: 1300}})               # 합계에 이 앱 몫이 없으면 뺄 것도 없다
         c, _ = self.credit(0, dict(paseo, credit=no_app), app_cycle_sec=160, now=self.NEXT)
         self.assertEqual(c["sec"], 1460)
-        old = dict(credit, cycle="2026-11-18")                                # Paseo 가 새 주기를 아직 안 씀
+        old = dict(credit, cycle="2026-11-17")                                # Paseo 가 새 주기를 아직 안 씀
         for p in (dict(paseo, credit=old), {"state": "ok", "total": {}, "sources": {}, "stale": [], "updatedAt": ""}):
             c, known = self.credit(0, p, app_cycle_sec=160, now=self.NEXT)
             self.assertEqual((c["sec"], known), (160, False))
 
     def test_read_paseo_credit(self):
-        credit = {"cycle": "2026-12-18", "keys": {self.KID: 12.5}}
+        credit = {"cycle": "2026-12-17", "keys": {self.KID: 12.5}}
         sources = {"PC": {self.KID: 10}, "PC 읽기 앱": {self.KID: 2.5}}
         got = tts_usage.read_paseo_usage("2026-12", path=self.paseo_file(credit=credit, creditSources=sources))
-        self.assertEqual((got["state"], got["credit"]), ("ok", {"cycle": "2026-12-18", "keys": {self.KID: 12.5},
+        self.assertEqual((got["state"], got["credit"]), ("ok", {"cycle": "2026-12-17", "keys": {self.KID: 12.5},
                                                                  "sources": sources}))
         self.assertIn("keys", got)                                            # 기존 칸은 그대로 읽는다
         got = tts_usage.read_paseo_usage("2027-01", path=self.paseo_file(credit=credit, creditSources=sources))
-        self.assertEqual((got["state"], got["credit"]["cycle"]), ("other_month", "2026-12-18"))   # 결제 달과 따로
-        for bad in ({"credit": {"cycle": "2026-12", "keys": {}}}, {"credit": {"cycle": "2026-12-18", "keys": {"x": 1}}},
+        self.assertEqual((got["state"], got["credit"]["cycle"]), ("other_month", "2026-12-17"))   # 결제 달과 따로
+        for bad in ({"credit": {"cycle": "2026-12", "keys": {}}}, {"credit": {"cycle": "2026-12-17", "keys": {"x": 1}}},
                     {"credit": credit, "creditSources": {"PC": {self.KID: -1}}}, {"credit": None}):
             got = tts_usage.read_paseo_usage("2026-12", path=self.paseo_file(**bad))
             self.assertEqual(got["state"], "ok", bad)
@@ -775,25 +849,25 @@ class TestCreditCycle(TempDirCase):
     def test_counter_adds_cycle_seconds(self):
         c = tts_usage.UsageCounter(self.path("tts-usage.json"))
         c.count("openaiSec", 3.5, now=self.NOW, key=self.KEY)
-        c.count("openaiSec", 1.25, now=utc("2026-12-17T15:00:00Z"), key=self.KEY)   # 한국 18일 0시 — 새 주기
+        c.count("openaiSec", 1.25, now=utc("2026-12-17T08:00:00Z"), key=self.KEY)   # 한국 17일 17시 — 새 주기(12-04)
         c.count("chirp3hd", "가나다", now=self.NOW, key=self.KEY)                   # 글자 종류는 주기 칸에 안 더한다
         c.count("openaiSec", 9, now=self.NOW)                                       # 키 없으면 months 만(Paseo 와 같게)
         with open(self.path("tts-usage.json"), encoding="utf-8") as f:
             saved = json.load(f)
         entry = saved["keys"][self.KEY["id"]]
         # Paseo keyedCycleSec 이 읽는 모양 keys[id].cycles[주기].openaiSec — months 는 그대로
-        self.assertEqual(entry["cycles"], {"2026-11-18": {"openaiSec": 3.5}, "2026-12-18": {"openaiSec": 1.25}})
+        self.assertEqual(entry["cycles"], {"2026-11-17": {"openaiSec": 3.5}, "2026-12-17": {"openaiSec": 1.25}})
         self.assertEqual(entry["months"], {"2026-12": {"openaiSec": 4.75, "chirp3hd": 3}})
         self.assertEqual(saved["months"]["2026-12"]["openaiSec"], 13.75)
         self.assertEqual(c.cycle_seconds(self.KEY, now=self.NOW), 3.5)
-        self.assertEqual(c.cycle_seconds(self.KEY, cycle="2026-12-18"), 1.25)
+        self.assertEqual(c.cycle_seconds(self.KEY, cycle="2026-12-17"), 1.25)
         self.assertEqual(c.cycle_seconds(tts_usage.key_mark("other-key")), 0)
         self.assertEqual(c.cycle_seconds(None), 0)
         for when in ("2027-01-18T00:00:00Z", "2027-02-18T00:00:00Z"):              # 최근 3 주기만(Paseo CREDIT_KEEP_CYCLES)
             c.count("openaiSec", 1, now=utc(when), key=self.KEY)
         with open(self.path("tts-usage.json"), encoding="utf-8") as f:
             cycles = json.load(f)["keys"][self.KEY["id"]]["cycles"]
-        self.assertEqual(sorted(cycles), ["2026-12-18", "2027-01-18", "2027-02-18"])
+        self.assertEqual(sorted(cycles), ["2026-12-17", "2027-01-17", "2027-02-17"])   # 한국 18일 9시 = 그달 17일 주기
         # 주기 칸 모양이 틀리면 키 칸 전체를 받지 않는다(months 와 같은 규칙)
         self.assertIsNone(tts_usage._clean_keys({self.KID: {"tail": "abcd", "months": {"2026-12": {"openaiSec": 1}},
                                                             "cycles": {"2026-12": {"openaiSec": 1}}}}))

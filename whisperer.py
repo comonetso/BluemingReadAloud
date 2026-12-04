@@ -3179,6 +3179,15 @@ def _show_placed(win, anchor=None, near=None):
         win.deiconify()
 
 
+def _credit_texts():
+    """tts_usage.credit_lines 에 넘길 지금 언어의 문구(messages.py usage_credit_* + pill_no_paseo — 12-04 요청 ebc1abe9)."""
+    keys = ("title", "title_over", "key", "cycle", "detail_anchor", "detail", "all", "self", "when", "reset",
+            "left", "left_dh", "left_hm", "left_m")
+    texts = {k: get_msg("usage_credit_" + k) for k in keys}
+    texts["no_paseo"] = get_msg("pill_no_paseo")
+    return texts
+
+
 def show_usage_dialog(anchor=None, near=None):
     """설정 창 "읽기 사용량" 버튼: 세 곳의 이번 결제 달 읽기 사용량을 종류별로 합쳐 보인다(2026-11-01 리규형님 지시 —
     "한 곳에서 세 곳 사용량을 볼 수 있게, PC 앱에서"). 무료분 대비 남은 양, 넘쳤으면 넘친 글자와 그 값(달러).
@@ -3189,7 +3198,10 @@ def show_usage_dialog(anchor=None, near=None):
 
     ⚠️ Tk 메인 스레드에서만. 이미 열려 있으면 앞으로 올린다. 기록 파일 셋(작다)을 열 때·[새로고침] 때·열려 있는 동안
     USAGE_TICK_MS 마다·이 앱이 세거나 확장 값을 받을 때 다시 읽고, 값이 달라졌을 때만 다시 그린다(_refresh_usage_views)
-    (Paseo 파일은 Paseo PC 데몬이 5분마다 새로 쓴다). 알약을 눌러도 이 창이 뜬다(2026-11-01).
+    (Paseo 합계 파일은 Paseo PC 데몬이 1분마다 새로 쓴다 — Paseo tts.ts USAGE_EXPORT_MS, 12-04 확인. 예전 주석의 5분은 틀림).
+    알약을 눌러도 이 창이 뜬다(2026-11-01).
+    OpenAI 목소리 + OpenAI 키면 맨 위가 노을 크레딧 줄 — Paseo 머리줄 알약 마우스 설명과 같은 글·순서(12-04 요청 ebc1abe9,
+    tts_usage.credit_lines). 남은 시간 줄이 있어 1분마다 다시 그려진다.
     숫자는 세 곳이 스스로 센 값 — 실제 청구는 Google 결제 화면이 정본.
     """
     existing = getattr(show_usage_dialog, "dialog", None)
@@ -3226,49 +3238,57 @@ def show_usage_dialog(anchor=None, near=None):
         paseo, ext_rows, summary = _usage_summary(month)
         receiver_port = usage_receiver.port if usage_receiver is not None and usage_receiver.running else None
         key_tail = summary["key_tail"] if summary["key_id"] else None   # 지금 목소리의 공급자 키(12-02 — OpenAI 면 OpenAI 키)
-        return month, paseo, ext_rows, summary, receiver_port, key_tail
+        credit_rows = None
+        credit = summary.get("credit") if summary.get("key_provider") == "openai" else None
+        if credit:
+            # 노을 크레딧 줄(12-04 요청 ebc1abe9) — Paseo 머리줄 알약 마우스 설명 글·순서 그대로. 기준 시각 = Paseo 합계 파일
+            # (이번 달 파일을 읽었을 때만 — Paseo 도 합계가 없으면 시각을 안 붙인다)
+            updated = paseo.get("updatedAt") if paseo.get("state") == "ok" else None
+            credit_rows = tts_usage.credit_lines(credit, summary["credit_known"], key_tail, updated, _credit_texts(),
+                                                 language=current_language)
+        return month, paseo, ext_rows, summary, receiver_port, key_tail, credit_rows
 
     def fill(data):
-        month, paseo, ext_rows, summary, receiver_port, key_tail = data
+        month, paseo, ext_rows, summary, receiver_port, key_tail, credit_rows = data
         key_id = summary["key_id"]
         openai_basis = summary.get("key_provider") == "openai"   # OpenAI 목소리 → OpenAI 키 칸(12-02)
         for child in body.winfo_children():
             child.destroy()
         columns = 7
 
-        row = 0
+        row = -1
+        credit = summary.get("credit") if openai_basis else None   # OpenAI 크레딧 주기(12-03 요청 fc27a821)
+        if credit_rows:
+            # 노을 금액은 결제 달이 아니라 크레딧 주기(한국 17일 오후 5시) — Paseo 마우스 설명과 같은 줄(12-04 요청 ebc1abe9):
+            # "읽기 사용량 — gpt-live-1.1" · 알약 글 · "키 끝 abcd" · "OpenAI 크레딧 11월 17일 ~ 12월 17일" · "대시보드 $16.83 + 노을 …" ·
+            # "모든 기기 합계 · 오후 05:30 기준" · 빈 줄 · "초기화 12월 17일 (목) 오후 5:00" · "12일 23시간 뒤 · 한국 17시".
+            # 12-03 판은 결제 달 머리 아래 들여쓴 세 줄이었다
+            for text, look in credit_rows:
+                row += 1
+                opts = {}
+                if look in ("title", "title_danger"):
+                    opts["font"] = bold
+                if look in ("title_danger", "danger"):
+                    opts["bootstyle"] = "danger"
+                ttk.Label(body, text=text, **opts).grid(
+                    row=row, column=0, columnspan=columns, sticky="w", pady=(0 if row == 0 else 2, 0))
+            row += 1
+            ttk.Separator(body).grid(row=row, column=0, columnspan=columns, sticky="ew", pady=12)
+        row += 1
         ttk.Label(body, text=get_msg("usage_heading").format(month), font=bold).grid(
             row=row, column=0, columnspan=columns, sticky="w")
         row += 1
         start = tts_usage.month_start_utc(month)
         end = tts_usage.month_start_utc(tts_usage.next_month(month))
+        show_key = key_id and not credit_rows   # 크레딧 줄이 있으면 키 끝은 그 안에("키 끝 abcd")
         ttk.Label(body, text=get_msg("usage_period").format(_usage_time_text(start), _usage_time_text(end))).grid(
-            row=row, column=0, columnspan=columns, sticky="w", pady=(2, 0 if key_id else 12))
-        credit = summary.get("credit") if openai_basis else None   # OpenAI 크레딧 주기(12-03 요청 fc27a821)
-        if key_id:
+            row=row, column=0, columnspan=columns, sticky="w", pady=(2, 0 if show_key else 12))
+        if show_key:
             # 어느 키 몫인지 — 키 끝 네 자리는 이 창에만(2026-11-13 리규형님 버튼 "사용량 창에만"; 알약은 그대로)
             row += 1
             basis = "usage_key_basis_openai" if openai_basis else "usage_key_basis"
             ttk.Label(body, text=get_msg(basis).format(key_tail)).grid(
-                row=row, column=0, columnspan=columns, sticky="w", pady=(2, 0 if credit else 12))
-        if credit:
-            # 노을 금액은 결제 달이 아니라 크레딧 주기(한국 18일 0시) — Paseo 마우스 설명과 같은 세 줄
-            # "OpenAI 크레딧 11월 18일 ~ 12월 17일" · "대시보드 $16.83 + 노을 n분 n초" · 초기화 "12월 18일 0:00 · 한국 0시"
-            first, last = tts_usage.credit_days(credit)
-            cycle_text = get_msg("usage_credit_cycle").format(first.month, first.day, last.month, last.day,
-                                                               tts_usage.credit_text(credit))
-            if not summary["credit_known"]:
-                cycle_text += get_msg("pill_no_paseo")
-            noeul = tts_usage.live_duration_text(credit["sec"], current_language)
-            detail = (get_msg("usage_credit_detail_anchor").format(f"${credit['base']:.2f}", noeul) if credit["anchored"]
-                      else get_msg("usage_credit_detail").format(noeul))
-            reset = get_msg("usage_credit_reset").format(_usage_time_text(credit["reset_at"]))
-            over = credit["usd"] > credit["limit"]
-            for i, (text, style) in enumerate(((cycle_text, "danger" if over else None), (detail, None), (reset, None))):
-                row += 1
-                opts = {"bootstyle": style} if style else {}
-                ttk.Label(body, text=text, **opts).grid(
-                    row=row, column=0, columnspan=columns, sticky="w", pady=(2, 12 if i == 2 else 0))
+                row=row, column=0, columnspan=columns, sticky="w", pady=(2, 12))
 
         row += 1
         heads = ("usage_col_kind", "usage_col_paseo", "usage_col_app", "usage_col_extension",

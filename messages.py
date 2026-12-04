@@ -624,25 +624,72 @@ messages = {
         "en": "Billed seconds that OpenAI reports for each session, collected by the three apps (since Dec 2 — earlier character "
               "counts are not included). The amount is an estimate at $0.05 per minute; the OpenAI billing page is the authority."
     },
-    # OpenAI 크레딧 주기(12-03 Claude State Bar 요청 fc27a821 — Paseo 마우스 설명과 같은 세 줄). OpenAI 목소리일 때 사용량 창 맨 위
-    # {첫 달}{첫 날}{끝 달}{끝 날}{"$16.83 / $100"}
+    # OpenAI 크레딧 줄 — OpenAI 목소리일 때 사용량 창 맨 위(tts_usage.credit_lines). 12-04 Claude State Bar 사전 승인 요청 ebc1abe9
+    # (리규형님 "PC앱 사용량칸도 파세오와 동일하게"): ko 는 Paseo client/speechUsageButton.tsx presentation()·creditRange()·resetLines()
+    # 의 글자 그대로 — Paseo 가 바꾸면 같이 바꾼다. en 은 이 앱 번역(Paseo 에 영어 없음). 12-03 판은 들여쓴 세 줄이었다.
+    # {"gpt-live-1.1"}
+    "usage_credit_title": {
+        "ko": "읽기 사용량 — {}",
+        "en": "Reading usage — {}"
+    },
+    "usage_credit_title_over": {
+        "ko": "읽기 사용량 — 크레딧 넘음",
+        "en": "Reading usage — credit exceeded"
+    },
+    # {키 끝 네 자리}
+    "usage_credit_key": {
+        "ko": "키 끝 {}",
+        "en": "Key ends {}"
+    },
+    # {"11월 17일"} ~ {"12월 17일"}
     "usage_credit_cycle": {
-        "ko": "OpenAI 크레딧 {}월 {}일 ~ {}월 {}일 — {}",
-        "en": "OpenAI credit {}/{} – {}/{} — {}"
+        "ko": "OpenAI 크레딧 {} ~ {}",
+        "en": "OpenAI credit {} – {}"
     },
     # 출발점 주기 — {대시보드 "$16.83"} + {출발점 뒤 노을 과금 시간}
     "usage_credit_detail_anchor": {
-        "ko": "    대시보드 {} + 노을 {}",
-        "en": "    Dashboard {} + Noeul {}"
+        "ko": "대시보드 {} + 노을 {}",
+        "en": "Dashboard {} + Noeul {}"
     },
     "usage_credit_detail": {
-        "ko": "    노을 {}",
-        "en": "    Noeul {}"
+        "ko": "노을 {}",
+        "en": "Noeul {}"
     },
-    # {이 PC 시각 "12-18 00:00"}
+    # 뒤에 usage_credit_when 이 붙는다
+    "usage_credit_all": {
+        "ko": "모든 기기 합계",
+        "en": "All devices"
+    },
+    "usage_credit_self": {
+        "ko": "이 기기 몫만(합계가 아직 없거나 오래됨)",
+        "en": "This device only (no total yet, or too old)"
+    },
+    # {Paseo 합계 파일 시각 "오후 05:30"}
+    "usage_credit_when": {
+        "ko": " · {} 기준",
+        "en": " · as of {}"
+    },
+    # {한국 날짜 "12월 17일 (목)"} {한국 시각 "오후 5:00"} — 12-04 경계 한국 17일 오후 5시(요청 3129c989, 그 전엔 18일 0시)
     "usage_credit_reset": {
-        "ko": "    초기화 {} (한국 시각 18일 0시)",
-        "en": "    Resets {} (the 18th, 0:00 Korea time)"
+        "ko": "초기화 {} {}",
+        "en": "Resets {} {}"
+    },
+    # {남은 시간} 뒤 · 한국 {17}시
+    "usage_credit_left": {
+        "ko": "{} 뒤 · 한국 {}시",
+        "en": "in {} · {}:00 Korea time"
+    },
+    "usage_credit_left_dh": {
+        "ko": "{}일 {}시간",
+        "en": "{}d {}h"
+    },
+    "usage_credit_left_hm": {
+        "ko": "{}시간 {}분",
+        "en": "{}h {}m"
+    },
+    "usage_credit_left_m": {
+        "ko": "{}분",
+        "en": "{}m"
     },
     "usage_refresh": {
         "ko": "새로고침",
