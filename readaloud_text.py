@@ -1026,45 +1026,95 @@ def split_input(text, voice_lang=None, voice_type=None, limit=INPUT_CHUNK_BYTES)
     return chunks
 
 
+# 노을 조각 계획·시작 모음 상수 — Paseo server/presentation/tts.ts 12-14 판(요청 b5bc11c1) 이름·값 그대로
+STREAM_PIECE_MAX_CHARS = 300
+STREAM_FIRST_MIN_CHARS = 8
+STREAM_FIRST_MAX_CHARS = 45
+# 12-14 45 → 30 — 첫 조각 길이의 1/3(1.5배)만큼 모으므로 45자 약 2.3초 → 30자 약 1.5초(6.5자/초 기준)
+STREAM_FIRST_SPLIT_CHARS = 30
+STREAM_CHARS_PER_SEC = 6.5       # 노을 말 속도의 낮은 쪽 — 시작 전 모음을 넉넉히 잡는 쪽
+STREAM_END_MARGIN_S = 0.4        # 조각 끝 판정(원문 끝 위치 + 0.3초까지 받기) 동안 다음 조각을 못 내보내는 여유
+STREAM_MIN_START_S = 1.0
+# 새 연결이 started 되기까지 — Paseo 12-14 실측 중앙 1.98·최대 4.17초. 준비 연결은 이미 started
+STREAM_COLD_LATE_S = 4.2
+
+
 def stream_pieces_growing(text, rate):
-    """노을 문단 안의 조각 계획. Paseo server/presentation/tts.ts:595-635(11-18 실행 코드)."""
+    """노을 문단 안의 조각 계획. Paseo server/presentation/tts.ts streamPiecesGrowing(12-14 판 — 요청 b5bc11c1).
+    12-14 바뀜: 첫 문장이 STREAM_FIRST_SPLIT_CHARS(30자, 전엔 45자)를 넘으면 8자 넘는 첫 쉼표에서 자른다 ·
+    새 조각이 될 문장이 그 차례 상한을 넘으면 쉼표에서 자른다(_comma_cut). 조각 수는 거의 그대로라 과금이 같다(Paseo 실측)."""
     import math
-    # Paseo tts.ts:604-605, 612, 630. Python len 도 JS [...s].length 처럼 코드 포인트 수다.
+    # Python len 도 JS [...s].length 처럼 코드 포인트 수다.
     r = max(1.5, min(float(rate or 1), 3))
     trim_chars = "".join(_WS_SET)  # JS trim/\s: Python strip 와 달리 FEFF 는 빼고 U+0085 는 남긴다.
     sentences = [s.strip(trim_chars) for s in _INPUT_BOUNDARY.split(text) if s.strip(trim_chars)]
     if not sentences:
         return []
     first = sentences.pop(0)
-    if len(first) > 45:
+    if len(first) > STREAM_FIRST_SPLIT_CHARS:
         for m in re.finditer(r"[,，、][" + _WS + r"]*", first):
-            if m.start() + 1 >= 8:
+            if m.start() + 1 >= STREAM_FIRST_MIN_CHARS:
                 if m.end() < len(first):
                     sentences.insert(0, first[m.end():].strip(trim_chars))
                     first = first[:m.end()].strip(trim_chars)
                 break
     else:
-        while sentences and len(first) < 8 and len(first) + 1 + len(sentences[0]) <= 45:
+        while (sentences and len(first) < STREAM_FIRST_MIN_CHARS
+               and len(first) + 1 + len(sentences[0]) <= STREAM_FIRST_MAX_CHARS):
             first += " " + sentences.pop(0)
     pieces = [first]
     head = before = len(first)
-    for sentence in sentences:
-        limit = min(300, math.floor((head + (before - len(pieces[-1])) / (r - 1)) * 0.85))
+    while sentences:
+        sentence = sentences.pop(0)
+        limit = min(STREAM_PIECE_MAX_CHARS, math.floor((head + (before - len(pieces[-1])) / (r - 1)) * 0.85))
         if len(pieces) > 1 and len(pieces[-1]) + 1 + len(sentence) <= limit:
             pieces[-1] += " " + sentence
             before += 1 + len(sentence)
-        else:
-            pieces.append(sentence)
-            before += len(sentence)
+            continue
+        # 새 조각이 될 문장이 그 차례에 다 못 만들 만큼 길면 쉼표에서 자른다(Paseo 12-14 — 긴 둘째 문장이 통째로 한 조각이 되면
+        # 그 조각이 모자라 시작 모음이 길어졌다). 상한 안쪽 마지막 쉼표, 없으면 첫 쉼표, 쉼표가 없으면 통째
+        fresh = min(STREAM_PIECE_MAX_CHARS, math.floor((head + before / (r - 1)) * 0.85))
+        cut = _comma_cut(sentence, fresh) if len(sentence) > fresh else -1
+        part = sentence[:cut].strip(trim_chars) if cut > 0 else sentence
+        if cut > 0:
+            sentences.insert(0, sentence[cut:].strip(trim_chars))
+        pieces.append(part)
+        before += len(part)
     return pieces
 
 
-def stream_start_sec(first, rate):
-    """시작 전 원본 소리 모음. Paseo server/presentation/tts.ts:606-608, 637-641."""
+def _comma_cut(sentence, max_chars):
+    """쉼표 뒤 자를 자리(글자 위치) — 앞부분이 max_chars 자 안쪽인 마지막 쉼표, 없으면 첫 쉼표. 앞부분은
+    STREAM_FIRST_MIN_CHARS 자 이상 · 뒤가 남아야 한다. 없으면 -1 (Paseo commaCut)."""
+    inside = first_cut = -1
+    for m in re.finditer(r"[,，、][" + _WS + r"]*", sentence):
+        head = m.start() + 1
+        at = m.end()
+        if head < STREAM_FIRST_MIN_CHARS or at >= len(sentence):
+            continue
+        if first_cut < 0:
+            first_cut = at
+        if head <= max_chars:
+            inside = at
+    return inside if inside > 0 else first_cut
+
+
+def stream_start_sec(pieces, rate, warm_count=0):
+    """시작 전 원본 소리 모음(초) — 어느 조각도 다 만들어지기 전에 들어 버리지 않을 만큼 + 끝 판정 여유.
+    Paseo server/presentation/tts.ts streamStartSec(12-14 판 — 요청 b5bc11c1). 조각들은 동시에 만들기 시작하므로
+    조각 k 는 L_k − (앞 조각들 + L_k)/r 만큼 모자란다. 12-14 전엔 첫 조각만 봐서 짧은 첫 문장 뒤 긴 둘째 문장이면
+    1.5배에서 둘째 조각 중간에 끊겼다. warm_count = 준비 연결을 넘겨받은 앞 조각 수 — 그 뒤 조각은 새 연결이 열리는
+    만큼(STREAM_COLD_LATE_S) 늦게 만들기 시작한다. Paseo 의 slowSec(처음 10자 1배)는 옮기지 않았다(Paseo 도 꺼 둠)."""
     import math
     r = max(1, float(rate or 1))
-    seconds = len(first) / 6.5 * (1 - 1 / r) + 0.4
-    return max(1.0, math.floor(seconds * 100 + 0.5) / 100)  # JS Math.round(양수), 둘째 자리
+    before = need = 0.0
+    for index, piece in enumerate(pieces):
+        length = len(piece) / STREAM_CHARS_PER_SEC
+        late = STREAM_COLD_LATE_S if warm_count > 0 and index >= warm_count else 0
+        need = max(need, length - (before + length) / r + late)
+        before += length
+    # 1배라도 1초는 모은다 — 소리가 오는 간격이 고르지 않아 0.4초만 모으면 첫 문단에서 한 번 끊겼다(Paseo)
+    return max(STREAM_MIN_START_S, math.floor((need + STREAM_END_MARGIN_S) * 100 + 0.5) / 100)  # JS Math.round(양수), 둘째 자리
 
 
 def split_paragraphs_for_reading(source_text, voice_lang, voice_type=None, keep_whole=None, words=None,

@@ -3965,7 +3965,10 @@ def speak_text(text, hl_area=None):
             tts_engine.sounddevice_stream_factory(),
             _make_tts_event_handler(box),
             rate=tts_speaking_rate, volume=tts_volume, muted=False,   # 음소거는 읽기마다 풀린다(확장 page-ui-host.js:105)
-            before_play=tts_engine.play_start_beep, previous=previous, log=log_to_console)
+            before_play=tts_engine.play_start_beep, previous=previous, log=log_to_console,
+            # 노을이면 읽는 동안 무입력 준비 연결을 열어 두고 다음 문단이 넘겨받는다(12-14 요청 b5bc11c1, 과금 0).
+            # Google 합성기엔 준비 함수가 없어 엔진이 무시한다. 미리 듣기(_start_noeul_preview)는 켜지 않는다(Paseo 도 따라 읽기만)
+            warm=True)
     except Exception as e:
         logging.error(f"읽기 세션 생성 오류: {e}")
         log_to_console(f"[TTS] 읽기 시작 오류: {e}")

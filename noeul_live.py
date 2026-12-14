@@ -103,6 +103,9 @@ LIVE_TAIL_MARGIN_MS = 300         # (Paseo LIVE_TAIL_MARGIN_MS — 받은 소리
 LIVE_START_LIMIT_S = 30.0         # 다시 시도까지 합쳐 이 안에 읽기를 시작하지 않으면 실패(Paseo LIVE_START_LIMIT_MS)
 # 다시 시도(Paseo 11-18 — 같은 지시 24번 재현에서 입을 열지 않음 1번 · 원문 대신 지시문을 바꿔 말함 1번, 정상 첫 반응 1.8~4.3초)
 LIVE_REPLY_S = 7.0                # 연결을 열고 이 안에 실제 소리가 없으면 다시 시도(Paseo LIVE_REPLY_MS)
+# 미리 연 연결(12-14 Paseo LIVE_WARM_REPLY_MS, 요청 b5bc11c1)은 연결 준비가 끝나 지시 뒤 첫 소리만 기다린다 — Paseo 실측 지시 → 첫 소리
+# 중앙 1.79·최대 2.87초. 무응답이면 남은 다른 준비 연결로 다시(warm_take_spare), 없을 때만 새 연결
+LIVE_WARM_REPLY_S = 3.2
 LIVE_TRIES = 3                    # 처음 + 다시 두 번. 마지막 시도는 남은 시간을 다 기다리고 첫머리도 견주지 않는다(Paseo LIVE_TRIES)
 LIVE_CHECK_CHARS = 3              # 받아쓴 글이 이만큼(문장부호 빼고) 쌓이면 원문 첫머리와 견준다(Paseo LIVE_CHECK_CHARS)
 LIVE_CHECK_WAIT_S = 1.5           # 첫 소리 뒤 이만큼 지나도 받아쓴 글이 모자라면 견주지 않고 넘긴다(Paseo LIVE_CHECK_WAIT_MS)
@@ -569,6 +572,15 @@ class _Slots:
                 self._queue.remove(ticket)
                 self._cond.notify_all()
 
+    def try_take(self):
+        """줄 선 대기자가 없고 빈자리가 있을 때만 바로 자리 하나를 받는다(무입력 준비 연결 — Paseo warmOpen 의
+        "liveQueue.length || liveActive >= LIVE_SESSIONS_MAX 면 열지 않는다": 실제 읽기를 밀어내지 않는다). 돌려줄 땐 release."""
+        with self._cond:
+            if self._queue or self._free <= 0:
+                return False
+            self._free -= 1
+            return True
+
     def acquire(self, blocking=True, timeout=None):
         ticket = self.ticket()
         ok = self.wait(ticket, timeout if blocking else 0)
@@ -652,6 +664,311 @@ def _start_closer(fn):
     thread.start()
 
 
+# ════════════════════════════════════════════════════════════════════
+# 무입력 준비 연결(12-14 Claude State Bar 사전 승인 요청 b5bc11c1 — Paseo server/presentation/tts.ts warmOpen·warmMaintain·
+# warmTake·warmTakeSpare·warmTick·prepareSpeechStream·releaseSpeechWarm 를 상수·판정 순서 그대로)
+# ════════════════════════════════════════════════════════════════════
+# 첫 소리 6~7초 중 연결 → session.started(Paseo 실측 0.9~4.2초, 중앙 2.0)는 글이 오기 전에 끝낼 수 있다. 무음을 보내지 않고
+# 열어 두기만 하면 과금 0(Paseo 실측 — 10·20·25초 대기 뒤 낭독 정상·과금 같음, 쓰지 않은 연결 0초, 무입력이면 started 뒤
+# 약 29.6초에 OpenAI 가 닫음). 읽는 쪽이 곧 읽을 글이 있을 때(이 앱: 노을 읽기가 진행 중 — tts_engine.TtsSession 의 감시)
+# warm_prepare 를 주기적으로 부르면 scope 마다 최대 WARM_PER_SCOPE 개를 열어 둔다. 문단을 열 때(make_noeul_synthesize.stream)
+# 조각 앞에서부터 있는 만큼 넘겨받는다(warm_take). 연결 자리(_slots)에 포함하고, 자리를 기다리는 실제 읽기가 있으면 열지 않는다.
+# Paseo 는 이벤트로 started·닫힘을 받는다 — 여기선 준비 연결마다 스레드 하나가 WARM_POLL_S 간격으로 받으며(서버 ping 에 pong 도
+# 그 안에서) 넘겨받기 신호(handoff)를 기다린다. 소켓은 한 번에 한 스레드만 받는다: 넘겨받는 쪽은 그 스레드가 손을 뗀 뒤(idle) 쓴다.
+WARM_PER_SCOPE = 3            # Paseo 12-14 2 → 3 — 세 조각 문단도 모두 준비 연결로
+WARM_IDLE_S = 12.0            # 이만큼 warm_prepare 가 다시 오지 않으면 그 scope 를 모두 닫는다(읽는 쪽은 8초마다 부른다)
+WARM_RENEW_S = 14.0           # started 뒤 이만큼 지나면 바꿀 새 연결을 먼저 연다(새것이 started 되면 가장 오래된 것을 닫는다)
+WARM_MAX_AGE_S = 22.0         # started 뒤 이만큼 지나면 무조건 닫는다(Paseo 실측 25초 낭독 성공 · 29.6초 서버 종료 사이)
+WARM_START_S = 8.0            # 열고 이만큼 안에 started 가 안 오면 버린다
+WARM_SCOPES_MAX = 4           # 동시에 준비하는 scope 수 상한(넘으면 가장 오래 안 부른 scope 부터 닫는다)
+WARM_TICK_S = 1.0             # Paseo setInterval(warmTick, 1_000)
+WARM_POLL_S = 0.05            # 준비 스레드 수신 간격 = 넘겨받을 때 기다리는 최대값(이 앱 구조 값 — Paseo 엔 없음)
+WARM_HANDOFF_S = 1.0          # 넘겨받을 때 준비 스레드가 손을 떼기를 기다리는 상한(안전장치 — 넘으면 그 연결은 버린다)
+
+_warm_lock = threading.RLock()     # 준비 연결 상태 전부. 순서: _warm_lock → _slots 안 락(반대로 잡는 곳 없음)
+_warm_pools = {}
+_warm_ticker = None
+
+
+class Warm:
+    """무입력 준비 연결 하나(Paseo type Warm). taken = 풀에서 꺼내 읽기 쪽에 넘김 · adopted = 읽기가 소켓·자리를 가짐
+    (그 뒤 닫기·과금 초·자리 반환은 읽기 쪽 — read_noeul)."""
+
+    def __init__(self, key, voice, lang, clock, on_billed, log):
+        self.conn = None
+        self.key, self.voice, self.lang = key, voice, lang
+        self.opened_at = clock()
+        self.started_at = None
+        self.closed = False
+        self.taken = False
+        self.adopted = False
+        self.handoff = threading.Event()    # 넘겨받기 — 준비 스레드가 받기를 멈춘다
+        self.idle = threading.Event()       # 준비 스레드가 소켓에서 손을 뗐다
+        self.billed = {"sec": None, "final": False}
+        self.on_billed, self.log = on_billed, log
+        self._released = False
+        self._close_claimed = False
+
+    def release(self):
+        """연결 자리를 한 번만 돌려준다(Paseo warmOpen 의 release)."""
+        with _warm_lock:
+            if self._released:
+                return
+            self._released = True
+        _slots.release()
+
+
+class _WarmPool:
+    def __init__(self, key, voice, lang, clock, opener, url, spawn):
+        self.warms = []
+        self.touched = clock()
+        self.key, self.voice, self.lang = key, voice, lang
+        self.clock, self.opener, self.url, self.spawn = clock, opener, url, spawn
+        self.on_billed = None
+        self.log = lambda msg: None
+
+
+def _spawn_warm(fn):
+    threading.Thread(target=fn, name="noeul-warm", daemon=True).start()
+
+
+def _warm_close(w):
+    """쓰지 않은 준비 연결을 닫는다 — session.close 뒤 최종 과금 초를 받아 0 이 아니면 센다(무입력이면 0, Paseo warmDrop).
+    준비 스레드가 손을 뗀 뒤에만 부른다(recv 를 같이 부르지 않게). 두 번 불려도 한 번만."""
+    with _warm_lock:
+        if w._close_claimed or w.conn is None:
+            return
+        w._close_claimed = True
+    conn = w.conn
+
+    def close():
+        try:
+            conn.send_text(json.dumps({"type": "session.close", "event_id": "close_1"}))
+        except Exception:
+            pass
+        _close_session(conn, time.monotonic, CLOSE_DELAY_S, w.billed, w.on_billed, w.log or (lambda msg: None))
+
+    _start_closer(close)
+
+
+def warm_drop(w):
+    """준비 연결 하나를 닫는다(Paseo warmDrop). 읽기 쪽이 가졌으면(adopted) 표시만 — 닫기·자리는 읽기 쪽 몫."""
+    with _warm_lock:
+        if w.closed:
+            return
+        w.closed = True
+        for pool in _warm_pools.values():
+            if w in pool.warms:
+                pool.warms.remove(w)
+        if w.adopted:
+            return
+        idle = w.idle.is_set()
+    w.release()
+    if idle:
+        _warm_close(w)     # 넘겨받고 쓰지 않은 것 — 준비 스레드는 이미 끝났다. 아니면 준비 스레드가 끝나며 닫는다
+
+
+def _warm_run(w, opener, url, clock):
+    """준비 스레드 — 연결을 열고 session.start 만 보낸 뒤(무입력) started 를 기다리고, 넘겨받기·닫힘까지 받으며 기다린다."""
+    try:
+        try:
+            conn = opener(url, {"Authorization": f"Bearer {w.key}"}, WARM_START_S)
+        except Exception:
+            warm_drop(w)
+            return
+        w.conn = conn
+        if w.closed:
+            return
+        conn.send_text(json.dumps({"type": "session.start", "event_id": "start_1",
+                                   "session": live_session(w.voice, w.lang)}, ensure_ascii=False))
+        while not w.closed and not w.handoff.is_set():
+            try:
+                raw = conn.recv(WARM_POLL_S)
+            except LiveClosed:
+                warm_drop(w)
+                break
+            if raw is None:
+                continue
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if isinstance(event.get("usage"), dict) or kind == "session.closed":
+                _take_usage(event, w.billed)
+            if kind == "session.started":
+                with _warm_lock:
+                    if w.started_at is None:
+                        w.started_at = clock()
+            elif kind in ("session.closed", "error"):
+                warm_drop(w)
+                break
+    except Exception:
+        warm_drop(w)
+    finally:
+        w.idle.set()
+        with _warm_lock:
+            mine = w.closed and not w.adopted
+        if mine:
+            _warm_close(w)
+
+
+def warm_open(pool):
+    """준비 연결 하나를 연다 — 자리를 기다리는 실제 읽기가 있거나 자리가 없으면 열지 않는다(Paseo warmOpen)."""
+    with _warm_lock:
+        if not _slots.try_take():
+            return None
+        w = Warm(pool.key, pool.voice, pool.lang, pool.clock, pool.on_billed, pool.log)
+        pool.warms.append(w)
+    try:
+        pool.spawn(lambda: _warm_run(w, pool.opener, pool.url, pool.clock))
+    except Exception:
+        warm_drop(w)
+        return None
+    return w
+
+
+def warm_maintain(pool, now=None):
+    """오래된 것 닫기 · 넘치는 것 닫기 · 모자란 만큼 열기(Paseo warmMaintain 그대로)."""
+    with _warm_lock:
+        now = pool.clock() if now is None else now
+        for w in list(pool.warms):
+            if (now - w.opened_at > WARM_START_S) if w.started_at is None else (now - w.started_at > WARM_MAX_AGE_S):
+                warm_drop(w)
+        ready = sorted((w for w in pool.warms if w.started_at is not None), key=lambda w: w.started_at)
+        while len(ready) > WARM_PER_SCOPE:
+            warm_drop(ready.pop(0))     # 바꿀 새것이 started 됨 → 가장 오래된 것
+        fresh = sum(1 for w in pool.warms if w.started_at is None or now - w.started_at <= WARM_RENEW_S)
+        n = fresh
+        while n < WARM_PER_SCOPE and len(pool.warms) < WARM_PER_SCOPE + 1:
+            warm_open(pool)
+            n += 1
+
+
+def _warm_close_pool(scope):
+    with _warm_lock:
+        pool = _warm_pools.pop(scope, None)
+        if pool is None:
+            return
+        for w in list(pool.warms):
+            warm_drop(w)
+
+
+def _warm_tick_loop():
+    global _warm_ticker
+    while True:
+        time.sleep(WARM_TICK_S)
+        with _warm_lock:
+            for scope, pool in list(_warm_pools.items()):
+                now = pool.clock()
+                if now - pool.touched > WARM_IDLE_S:
+                    _warm_close_pool(scope)
+                else:
+                    warm_maintain(pool, now)
+            if not _warm_pools:
+                _warm_ticker = None
+                return
+
+
+def warm_prepare(scope, key, voice=LIVE_VOICE, lang="ko", *, on_billed=None, log=None, opener=LiveSocket, url=LIVE_URL,
+                 clock=time.monotonic, spawn=_spawn_warm, ticker=True):
+    """곧 읽을 글이 있다고 알린다(Paseo prepareSpeechStream) — 키가 없으면 거두기만. 돌려주는 값 = 지금 바로 넘겨줄 수 있는
+    (started) 연결 수. on_billed(초) = 쓰지 않고 닫은 준비 연결의 과금 초(무입력이면 0 이라 보통 안 불린다).
+    opener·url·clock·spawn·ticker 는 시험용(ticker=False 면 1초 확인 스레드를 띄우지 않는다)."""
+    global _warm_ticker
+    with _warm_lock:
+        if not key or not scope:
+            _warm_close_pool(scope)
+            return 0
+        pool = _warm_pools.get(scope)
+        if pool is not None and (pool.voice != voice or pool.lang != lang or pool.key != key):
+            _warm_close_pool(scope)
+            pool = None
+        if pool is None:
+            while len(_warm_pools) >= WARM_SCOPES_MAX:
+                _warm_close_pool(min(_warm_pools.items(), key=lambda kv: kv[1].touched)[0])
+            pool = _WarmPool(key, voice, lang, clock, opener, url, spawn)
+            _warm_pools[scope] = pool
+        pool.touched = clock()
+        pool.on_billed, pool.log = on_billed, (log or (lambda msg: None))
+        warm_maintain(pool, pool.touched)
+        if ticker and _warm_ticker is None:
+            _warm_ticker = threading.Thread(target=_warm_tick_loop, name="noeul-warm-tick", daemon=True)
+            _warm_ticker.start()
+        return sum(1 for w in pool.warms if w.started_at is not None)
+
+
+def warm_release(scope):
+    """준비를 거둔다(Paseo releaseSpeechWarm) — 읽기를 끝냈거나 멈췄을 때."""
+    _warm_close_pool(scope)
+
+
+def _warm_handoff(warms):
+    """준비 스레드들에 손을 떼라고 알리고 기다린다 — 앞에서부터 손을 뗀 것만 돌려주고, 나머지는 버린다."""
+    for w in warms:
+        w.handoff.set()
+    out = []
+    for i, w in enumerate(warms):
+        if len(out) == i and w.idle.wait(WARM_HANDOFF_S) and not w.closed:
+            out.append(w)
+        else:
+            warm_drop(w)
+    return out
+
+
+def warm_take(scope, n, voice, lang, key, clock=time.monotonic):
+    """문단을 열 때 넘겨받는다(Paseo warmTake 12-14 판) — 같은 목소리·언어·키로 started 된 연결을 조각 n 개 중 앞에서부터
+    있는 만큼(오래된 것부터). 넘겨받은 것을 read_noeul(warm=) 이 쓰지 않으면 warm_drop 으로 돌려준다."""
+    with _warm_lock:
+        pool = _warm_pools.get(scope) if scope else None
+        if pool is None or n < 1 or pool.voice != voice or pool.lang != lang or pool.key != key:
+            return []
+        now = clock()
+        ready = sorted((w for w in pool.warms if w.started_at is not None and not w.closed
+                        and now - w.started_at <= WARM_MAX_AGE_S), key=lambda w: w.started_at)
+        taken = ready[:min(n, len(ready))]
+        for w in taken:
+            pool.warms.remove(w)
+            w.taken = True
+    return _warm_handoff(taken)
+
+
+def warm_take_spare(voice, lang, key, clock=time.monotonic):
+    """다시 시도용(Paseo warmTakeSpare) — scope 와 상관없이 같은 목소리·언어·키로 started 된 준비 연결 하나(가장 새것). 없으면 None.
+    돌려받은 연결은 이미 읽기 쪽 것(adopted) — 자리는 시도가 끝나면 release 로 돌려준다."""
+    with _warm_lock:
+        now = clock()
+        best = None
+        for pool in _warm_pools.values():
+            if pool.voice != voice or pool.lang != lang or pool.key != key:
+                continue
+            for w in pool.warms:
+                if (w.started_at is not None and not w.closed and now - w.started_at <= WARM_MAX_AGE_S
+                        and (best is None or w.started_at > best[1].started_at)):
+                    best = (pool, w)
+        if best is None:
+            return None
+        best[0].warms.remove(best[1])
+        best[1].taken = True
+    got = _warm_handoff([best[1]])
+    if not got or not _warm_adopt(got[0]):
+        return None
+    return got[0]
+
+
+def _warm_adopt(w):
+    """읽기 쪽이 넘겨받은 준비 연결을 갖는다 — 이미 닫혔거나 준비 스레드가 손을 떼지 않았으면 버리고 False."""
+    with _warm_lock:
+        ok = not w.closed and w.conn is not None and w.idle.is_set()
+        if ok:
+            w.adopted = True
+    if not ok:
+        warm_drop(w)
+    return ok
+
+
 class _Retry(Exception):
     """이번 시도를 버리고 새 연결로 다시(Paseo liveRead 의 { retry: true }). reason 은 기록용 문장."""
 
@@ -662,7 +979,7 @@ class _Retry(Exception):
 
 def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None, opener=LiveSocket,
                clock=time.monotonic, close_delay=CLOSE_DELAY_S, cancelled=None, sink=None, priority=None,
-               on_billed=None, run_closer=_start_closer):
+               on_billed=None, run_closer=_start_closer, warm=None):
     """text 를 노을로 읽혀 앞뒤 무음을 자른 PCM(16비트·한 채널·24kHz) bytes 를 돌려준다. 실패는 NoeulError.
     text 는 다듬지 않는다(확장이 이미 읽기용으로 다듬은 글). cancelled() 가 참이 되면(확장이 요청을 끊음) 0.1초 안에
     라이브 연결을 닫고 NoeulError("cancelled"). opener·clock·close_delay 는 시험용.
@@ -672,7 +989,13 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
     priority = 연결 자리 순서표 (group, index) — 작은 것부터 자리를 얻는다(_Slots). 없으면 온 순서.
     OpenAI 가 키·IP 를 거절하면 다시 해도 같아서 바로 실패시킨다.
     on_billed(초) = 연결(시도)마다 OpenAI 가 알려 준 과금 초를 한 번 알린다 — 실패·재시도 연결 포함, 0 은 안 알림(12-02 _close_session).
-    닫기 뒤 close_delay 초 동안 session.closed 를 기다리는 일은 run_closer(fn) 가 따로 돌린다(시험은 바로 부르는 것으로 바꾼다)."""
+    닫기 뒤 close_delay 초 동안 session.closed 를 기다리는 일은 run_closer(fn) 가 따로 돌린다(시험은 바로 부르는 것으로 바꾼다).
+    warm = warm_take 로 넘겨받은 준비 연결(12-14 요청 b5bc11c1 — Paseo requestOpenaiAudio 의 warm). 이미 자리를 잡고 started 까지
+    받았으니 그 자리를 그대로 쓰고 첫 시도에 쓴다(무응답 LIVE_WARM_REPLY_S). 그 연결이 대답하지 않으면 두 번째 시도는 남은 다른
+    준비 연결(warm_take_spare), 없으면 새 연결. 넘겨받기 전에 닫혔거나 이미 취소됐으면 버리고 자리를 새로 받는다."""
+    if warm is not None and (not key or (cancelled is not None and cancelled())):
+        warm_drop(warm)
+        warm = None
     if not key:
         raise NoeulError("no_key")
     log = log or (lambda msg: None)
@@ -681,16 +1004,19 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
         raise NoeulError("cancelled")
     start = clock()
     deadline = start + live_timeout_s(text)
-    ticket = _slots.ticket(priority)
-    try:
-        while not _slots.wait(ticket, PUMP_S):     # 자리를 기다리는 동안에도 끊김·시간을 본다
-            if cancelled():
-                raise NoeulError("cancelled")
-            if clock() >= deadline:
-                raise NoeulError("timeout")
-    except BaseException:
-        _slots.drop(ticket)
-        raise
+    if warm is not None and not _warm_adopt(warm):
+        warm = None
+    if warm is None:
+        ticket = _slots.ticket(priority)
+        try:
+            while not _slots.wait(ticket, PUMP_S):     # 자리를 기다리는 동안에도 끊김·시간을 본다
+                if cancelled():
+                    raise NoeulError("cancelled")
+                if clock() >= deadline:
+                    raise NoeulError("timeout")
+        except BaseException:
+            _slots.drop(ticket)
+            raise
     try:
         start_deadline = clock() + LIVE_START_LIMIT_S
         checkable = lang == "ko" and bool(_HANGUL_HEAD.match(LIVE_PLAIN.sub("", text)))
@@ -700,19 +1026,31 @@ def read_noeul(text, key, lang="ko", *, url=LIVE_URL, voice=LIVE_VOICE, log=None
                 raise NoeulError("cancelled")
             remain = start_deadline - clock()
             last = attempt >= LIVE_TRIES or remain <= LIVE_REPLY_S
-            reply_s = max(remain, 1.0) if last else LIVE_REPLY_S
+            # 미리 연 연결은 첫 시도에 — 그 연결이 대답하지 않았으면 두 번째 시도는 남은 다른 준비 연결(Paseo 12-14 — 새로 열면
+            # started 까지 2초 더 걸려 142자 문단 첫 조각이 9.8초였다), 없으면 새 연결(같은 자리). 남은 준비 연결은 제 자리를
+            # 가져오므로 시도가 끝나면 그 자리를 돌려준다
+            spare = warm_take_spare(voice, lang, key, clock=time.monotonic) if attempt == 2 and warm is not None else None
+            use = warm if attempt == 1 and warm is not None and not warm.closed else spare
+            reply_s = max(remain, 1.0) if last else (LIVE_WARM_REPLY_S if use is not None else LIVE_REPLY_S)
             try:
                 return _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, deadline, reply_s,
-                                  checkable and not last, last, cancelled, sink, on_billed, run_closer)
+                                  checkable and not last, last, cancelled, sink, on_billed, run_closer, warm=use)
             except _Retry as retry:
                 attempt += 1
-                log(f"[노을] 다시 시도 {attempt}/{LIVE_TRIES} — {retry.reason} · 원문 {len(text)}자")
+                log(f"[노을] 다시 시도 {attempt}/{LIVE_TRIES} — {retry.reason} · 원문 {len(text)}자"
+                    f"{' · 준비 연결 무응답' if attempt == 2 and warm is not None else ''}")
+            finally:
+                if spare is not None:
+                    spare.release()
     finally:
-        _slots.release()
+        if warm is not None:
+            warm.release()
+        else:
+            _slots.release()
 
 
 def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, deadline, reply_s, check, last, cancelled, sink,
-               on_billed=None, run_closer=_start_closer):
+               on_billed=None, run_closer=_start_closer, warm=None):
     """한 번의 시도(Paseo liveRead). reply_s 안에 실제 소리가 없으면 다시 시도, check 면 받아쓴 글 첫머리를 원문과 견준다.
     다시 시도할 일이면 _Retry, 마지막 시도거나 끊겼으면 NoeulError.
     끝(2026-12-04 Paseo 판, 요청 3129c989 — 판정 순서까지 Paseo liveRead 그대로):
@@ -723,7 +1061,9 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
       - complete 뒤 문장부호만 있는 받아쓴 조각 → cut_at = end_ms + offset + LIVE_TAIL_MARGIN_MS. 받은 위치가 cut_at 에 이르면
         닫고, cut_at 이후에 시작하는 조각은 받지 않는다. 닫을 때 보관한 조용한 조각 중 cut_at 앞의 것은 모두 넘긴다
       - complete 뒤 글자가 있는 조각(덧붙인 말) → 그 조각 start_ms + offset 에서 자른다(시간표가 없으면 바로 끝)
-      - 마지막 실제 소리 뒤 1.5초 조용하면 끝(시간표가 없거나 다 읽기 전의 안전망)"""
+      - 마지막 실제 소리 뒤 1.5초 조용하면 끝(시간표가 없거나 다 읽기 전의 안전망)
+    warm = 미리 연 준비 연결(12-14, 읽기 쪽이 가진 것) — 새로 열지 않고 그 소켓을 쓴다. started 를 이미 받았으니 session.start 를
+    다시 보내지 않고 바로 읽기 지시와 무음을 보낸다(Paseo liveRead 의 warm·begin). 대기 중 준비 스레드가 받은 것은 버렸다."""
     begin = clock()
     sent = False
 
@@ -732,12 +1072,15 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
             return _Retry(message or MESSAGES.get(code, code))
         return NoeulError(code, message)
 
-    try:
-        conn = opener(url, {"Authorization": f"Bearer {key}"}, max(0.1, min(deadline - clock(), reply_s)))
-    except NoeulError as e:
-        if e.code == "connect":
-            raise fail("connect", e.message, retry=True)
-        raise     # 키·IP 거절 — 다시 해도 같다
+    if warm is not None:
+        conn = warm.conn
+    else:
+        try:
+            conn = opener(url, {"Authorization": f"Bearer {key}"}, max(0.1, min(deadline - clock(), reply_s)))
+        except NoeulError as e:
+            if e.code == "connect":
+                raise fail("connect", e.message, retry=True)
+            raise     # 키·IP 거절 — 다시 해도 같다
     send = lambda event: conn.send_text(json.dumps(event, ensure_ascii=False))
     plain = LIVE_PLAIN.sub("", text)
     chunks = []
@@ -783,8 +1126,19 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
     next_pump = 0.0
     failure = None
     billed = {"sec": None, "final": False}     # OpenAI 가 알려 준 과금 초(누적 — 덮어쓴다) · session.closed 를 받았나
+    def begin_reading():
+        """started 뒤 — 읽기 지시를 보내고 0.1초마다 무음을 보내기 시작한다(Paseo begin)."""
+        nonlocal started, next_pump
+        started = True
+        next_pump = clock() + PUMP_S
+        send({"type": "session.instructions.append", "event_id": "read_1", "delegation_id": None,
+              "content": live_read_prompt(text, lang)})
+
     try:
-        send({"type": "session.start", "event_id": "start_1", "session": live_session(voice, lang)})
+        if warm is None:
+            send({"type": "session.start", "event_id": "start_1", "session": live_session(voice, lang)})
+        else:
+            begin_reading()     # 준비 연결은 started 를 이미 받았다 — 바로 무음과 읽기 지시
         while True:
             now = clock()
             if cancelled():
@@ -832,10 +1186,8 @@ def _read_once(text, key, lang, url, voice, log, opener, clock, close_delay, dea
             if isinstance(event.get("usage"), dict) or kind == "session.closed":
                 _take_usage(event, billed)     # 과금 초(12-02) — session.usage.updated 는 읽는 중에도 온다
             if kind == "session.started":
-                started = True
-                next_pump = clock() + PUMP_S
-                send({"type": "session.instructions.append", "event_id": "read_1", "delegation_id": None,
-                      "content": live_read_prompt(text, lang)})
+                if not started:
+                    begin_reading()
             elif kind == "session.output_audio.delta" and isinstance(event.get("delta"), str):
                 try:
                     piece = base64.b64decode(event["delta"])

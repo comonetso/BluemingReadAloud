@@ -505,10 +505,14 @@ def make_translating_synthesize(synthesize, translate, prepare, raw_texts, log=N
         return synthesize(prepared(text), rate)
 
     if getattr(synthesize, "stream", None) is not None:
-        def stream(text, plan_rate, *, cancelled, wake):
-            # 계획 속도·취소·PCM 도착 알림은 번역 감싸기를 지나도 그대로 넘긴다.
-            return synthesize.stream(prepared(text), plan_rate, cancelled=cancelled, wake=wake)
+        def stream(text, plan_rate, *, cancelled, wake, **kw):
+            # 계획 속도·취소·PCM 도착 알림·준비 연결 묶음 이름(warm, 12-14)은 번역 감싸기를 지나도 그대로 넘긴다.
+            return synthesize.stream(prepared(text), plan_rate, cancelled=cancelled, wake=wake, **kw)
         synth.stream = stream
+    # 노을 무입력 준비 연결(12-14 요청 b5bc11c1) — 준비 부탁·거두기도 그대로(번역은 준비 연결과 상관없다)
+    for name in ("prepare_warm", "release_warm"):
+        if callable(getattr(synthesize, name, None)):
+            setattr(synth, name, getattr(synthesize, name))
 
     def translated_of(text):
         with lock:

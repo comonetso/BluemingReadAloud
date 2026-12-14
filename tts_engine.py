@@ -102,6 +102,7 @@ stop_current_playback 의 스트림 멈춤 부분)를 옮겨 와서 클래스 �
     - 메모리: 24kHz int16 = 약 48KB/초. 캐시가 늘리는 몫은 최대 2조각.
 """
 
+import itertools
 import math
 import re
 import threading
@@ -137,6 +138,10 @@ RESTART_AFTER = 3.0          # speech.js:206    Date.now()-current.ts > 3000
 LOADING_DELAY = 2.0          # speech.js:172    rxjs.timer(2000) — 소리를 2초 넘게 기다릴 때만 LOADING
 STATE_TICK = 1.0             # page-ui-host.js:327-343 startTick — 재생 중 1초마다 바 갱신
 SYNTH_CACHE_SIZE = 2         # tts-engines.js:407 prefetched ... .slice(0, 2) — 합성 소리 캐시 칸 수
+# 무입력 준비 연결 감시(12-14 요청 b5bc11c1 — Paseo client thinkingPlayer.ts WARM_TICK_MS·WARM_PREPARE_EVERY_MS)
+WARM_TICK = 1.0              # 1초마다 확인
+WARM_PREPARE_EVERY = 8.0     # 준비를 부탁한 지 이만큼 지나면 다시 부탁(노을 쪽은 12초 안 오면 닫는다)
+_warm_scopes = itertools.count(1)   # 읽기마다 준비 연결 묶음 이름
 
 # ── 범위 ───────────────────────────────────────────────────────────────────
 # Cloud TTS AudioConfig.speaking_rate 허용 범위 = 0.25~4.0.
@@ -528,17 +533,22 @@ def make_noeul_synthesize(key, *, voice=NOEUL_VOICE, log=None, on_sent=None, on_
         sent(text)
         return np.frombuffer(pcm, dtype="<i2").copy()
 
-    def stream(text, plan_rate, *, cancelled, wake, lang="ko", group=None, live_voice=None):
+    def stream(text, plan_rate, *, cancelled, wake, lang="ko", group=None, live_voice=None, warm=None):
         # Paseo server/presentation/tts.ts:570-585, 610-641: 계획은 문단을 열 때 한 번만 한다.
         # lang·group = 크롬 확장 흘림 길(noeul_live.ExtensionStreams, 요청 20321079): 확장이 보낸 언어로 읽고, 연결 자리는
         # 순서표 (group, 조각 번호) 로 기다린다(먼저 맡긴 문단부터). group 이 없으면 예전처럼 온 순서.
         # live_voice = 확장이 보낸 라이브 목소리 이름(12-02 요청 6a64cf73, noeul_live.extension_voice 가 거른 값).
         # 없으면 이 합성기를 만들 때 정한 목소리.
+        # warm = 준비 연결 묶음 이름(12-14 요청 b5bc11c1 — Paseo openSpeechStream 의 warm). 그 묶음에서 조각 앞에서부터 있는 만큼
+        # 넘겨받고(noeul_live.warm_take), 못 받은 뒤 조각은 새 연결이라 늦으므로 시작 모음에 STREAM_COLD_LATE_S 를 더한다.
         voice_now = live_voice or own_voice
+        opened_at = time.monotonic()
         pieces = readaloud_text.stream_pieces_growing(text, plan_rate)
-        start_sec = readaloud_text.stream_start_sec(pieces[0], plan_rate) if pieces else 0
+        warms = noeul_live.warm_take(warm, len(pieces), voice_now, lang, key) if warm and pieces else []
+        start_sec = readaloud_text.stream_start_sec(pieces, plan_rate, len(warms)) if pieces else 0
         audio = GrowingAudio(start_sec, cancelled=cancelled, wake=wake)
         audio.pieces, audio.plan_rate = pieces, plan_rate
+        audio.warm_count, audio.start_sec, audio.opened_at = len(warms), start_sec, opened_at
         slots = [{"pcm": deque(), "done": False} for _ in pieces]
         lock = threading.Lock()
         next_piece = cursor = 0
@@ -572,6 +582,8 @@ def make_noeul_synthesize(key, *, voice=NOEUL_VOICE, log=None, on_sent=None, on_
                         index = next_piece
                         next_piece += 1
                     extra = dict(billed) if group is None else {"priority": (group, index), **billed}
+                    if index < len(warms):
+                        extra["warm"] = warms[index]   # 이 조각은 준비 연결로(앞 조각부터)
                     reader(pieces[index], key, lang, voice=voice_now, log=log, cancelled=lambda: audio.cancelled,
                            sink=lambda pcm: receive(index, pcm), **extra)
                     sent(pieces[index])   # 성공한 연결만. 버린 재시도·실패는 reader 가 예외로 끝낸다.
@@ -585,8 +597,17 @@ def make_noeul_synthesize(key, *, voice=NOEUL_VOICE, log=None, on_sent=None, on_
             finally:
                 with lock:
                     remaining -= 1
-                    if remaining == 0:
+                    last_out = remaining == 0
+                    if last_out:
                         audio.finish()
+                if last_out:
+                    drop_unused()
+
+        def drop_unused():
+            # 실패·취소로 못 쓴 준비 연결을 돌려준다(Paseo streamProduce 끝의 warmDrop)
+            for w in warms:
+                if not w.adopted:
+                    noeul_live.warm_drop(w)
 
         audio.workers = [threading.Thread(target=worker, name="noeul-piece", daemon=True) for _ in range(parallel)]
         try:
@@ -595,11 +616,23 @@ def make_noeul_synthesize(key, *, voice=NOEUL_VOICE, log=None, on_sent=None, on_
         except Exception as e:
             audio.finish(failure(e))
             audio.cancel()
+            drop_unused()
         if not pieces:
             audio.finish()
         return audio
 
+    def prepare_warm(scope):
+        """곧 읽을 글이 있다 — 이 합성기의 키·목소리로 준비 연결을 열어 두라고 부탁한다(Paseo tts.stream.prepare).
+        쓰지 않고 닫은 준비 연결의 과금 초도 이 합성기의 사용량 콜백으로(무입력이면 0 이라 보통 안 불린다)."""
+        return noeul_live.warm_prepare(scope, key, own_voice, "ko", log=log, **billed)
+
+    def release_warm(scope):
+        """준비를 거둔다(Paseo tts.stream.release)."""
+        noeul_live.warm_release(scope)
+
     synthesize.stream = stream
+    synthesize.prepare_warm = prepare_warm
+    synthesize.release_warm = release_warm
     return synthesize
 
 
@@ -897,7 +930,7 @@ class TtsSession:
                  sample_rate=SAMPLE_RATE, block=BLOCK_SAMPLES, prefetch=PREFETCH_AHEAD,
                  move_delay=MOVE_DELAY, restart_after=RESTART_AFTER, loading_delay=LOADING_DELAY,
                  tick=STATE_TICK, drain=DRAIN_SECONDS, poll=POLL, join_timeout=PRODUCER_JOIN_TIMEOUT,
-                 cache_size=SYNTH_CACHE_SIZE):
+                 cache_size=SYNTH_CACHE_SIZE, warm=False):
         self.source_text = source_text
         self.segments = list(segments or [])
         self._texts = [(seg.get("text") if isinstance(seg, dict) else None) or "" for seg in self.segments]
@@ -912,6 +945,16 @@ class TtsSession:
 
         self._synthesize = synthesize
         self._stream_synthesize = getattr(synthesize, "stream", None)
+        # 무입력 준비 연결 감시(12-14 요청 b5bc11c1 — Paseo thinkingPlayer warmWatch). warm=True 이고 합성기가 준비를 부탁할 수
+        # 있으면(노을 make_noeul_synthesize.prepare_warm) 읽는 동안 노을 연결을 미리 열어 두고, 문단을 열 때 넘겨받는다
+        prepare = getattr(synthesize, "prepare_warm", None)
+        release = getattr(synthesize, "release_warm", None)
+        self._warm_on = bool(warm) and self._stream_synthesize is not None and callable(prepare) and callable(release)
+        self._warm_prepare, self._warm_release = prepare, release
+        self._warm_scope = f"read-{next(_warm_scopes)}"
+        self._warm_last_prep = None   # 마지막으로 준비를 부탁한 시각 — None = 부탁해 둔 것 없음(Paseo lastPrep)
+        self._warm_thread = None
+        self._prev_ended_at = None    # 앞 문단 소리가 끝나 다음 문단으로 넘어간 때(Paseo run.lastEndedAt — 진단 "앞 문단 끝 뒤")
         self._open_stream = open_stream
         self._on_event = on_event
         self._clock = clock
@@ -1041,6 +1084,13 @@ class TtsSession:
         try:
             self._producer.start()
             self._player.start()
+            if self._warm_on:
+                # 읽기를 시작할 때부터 준비를 부탁한다(Paseo 12-14 — start 에서 warmWatch). 감시는 보조라 못 띄워도 읽기는 그대로
+                try:
+                    self._warm_thread = threading.Thread(target=self._warm_watch, name="tts-warm", daemon=True)
+                    self._warm_thread.start()
+                except Exception as e:
+                    self._log(f"[노을] 준비 연결 감시를 못 띄움: {type(e).__name__}")
         except Exception:
             # 스레드를 못 띄웠다(자원 부족 등, 드묾). 그냥 예외만 올리면 session_start 는 이미 나갔는데
             # session_end 는 영영 안 와서 → 하단 바가 떠 있고 tts_playing 이 True 로 굳고, 먼저 뜬 합성 스레드는
@@ -1312,6 +1362,12 @@ class TtsSession:
                     cancel_open = threading.Event() if self._stream_synthesize is not None else None
                     if cancel_open is not None:
                         self._opening_stream = (idx, cancel_open)
+                    # 준비해 둔 연결을 쓰라고 알린다(12-14 Paseo — 기다리던 문단만이 아니라 앞 문단이 소리 나는 중에 미리 만드는
+                    # 다음 문단도). 남은 준비는 거두지 않고, 다음 확인 때 빈 만큼 다시 채운다(Paseo usingWarm.lastPrep = null)
+                    warm_kw = {}
+                    if cancel_open is not None and self._warm_on and self._warm_last_prep is not None:
+                        warm_kw = {"warm": self._warm_scope}
+                        self._warm_last_prep = None
                 audio = None
                 failure = None
                 try:
@@ -1320,7 +1376,7 @@ class TtsSession:
                         audio = self._stream_synthesize(text, plan_rate,
                                                         cancelled=lambda token=cancel_open: (
                                                             self._stop_event.is_set() or token.is_set()),
-                                                        wake=self._wake_stream)
+                                                        wake=self._wake_stream, **warm_kw)
                     else:
                         audio = self._synthesize(text, rate)
                 except SegmentFailed as e:
@@ -1362,6 +1418,38 @@ class TtsSession:
             with self._cond:
                 self._producer_failed = True
                 self._changed_locked()
+
+    def _warm_watch(self):
+        """무입력 준비 연결 감시 스레드(12-14 요청 b5bc11c1 — Paseo thinkingPlayer.ts warmWatch). 이 읽기가 살아 있는 동안
+        WARM_TICK 마다 보고, 준비를 부탁한 지 WARM_PREPARE_EVERY 가 지났거나 문단이 넘겨받아 빈 뒤면(_warm_last_prep None)
+        다시 부탁한다 — 노을 쪽이 빈 만큼 다시 채운다. 일시정지 중이면 거두기만 하고, 읽기가 끝나면 거두고 끝낸다.
+        Paseo 는 시작하자마자 한 번 부탁하지만 여기선 첫 확인이 1초 뒤다 — 이 앱은 읽기를 시작할 때 지금 문단과 다음 두 문단을
+        한꺼번에 열어 그 연결들이 자리를 먼저 잡게 한다(Paseo 원칙 "실제 읽기를 밀어내지 않는다", 이 앱 구조에 맞춤)."""
+        scope = self._warm_scope
+        try:
+            while not self._stop_event.wait(WARM_TICK):
+                action = None
+                with self._cond:
+                    if self._paused:
+                        if self._warm_last_prep is not None:
+                            self._warm_last_prep = None
+                            action = "release"
+                    else:
+                        now = self._clock()
+                        if self._warm_last_prep is None or now - self._warm_last_prep >= WARM_PREPARE_EVERY:
+                            self._warm_last_prep = now
+                            action = "prepare"
+                if action == "prepare":
+                    self._warm_prepare(scope)
+                elif action == "release":
+                    self._warm_release(scope)
+        except Exception as e:
+            self._log(f"[노을] 준비 연결 감시 오류: {type(e).__name__}")
+        finally:
+            try:
+                self._warm_release(scope)
+            except Exception:
+                pass
 
     def _wake_stream(self):
         """PCM 수신·완료 알림. Tk 를 부르지 않고 재생 스레드만 깨운다."""
@@ -1550,6 +1638,7 @@ class TtsSession:
                     return ("wait", self._poll)
                 self._stretch.started = True
                 self._waiting_since = None
+                self._log_first_sound_locked(now)
 
         # 3) 일시정지 중이면 쓰지 않고 기다린다 (장치는 버퍼가 비면 무음을 낸다 — 옛 코드도 조각 사이에 그랬다)
         if self._paused:
@@ -1600,6 +1689,27 @@ class TtsSession:
             # 확장 speech.js:254-258 — "end" 이고 이동 대기 중이 아니면 다음 조각으로(지연 없음, ts 새로)
             self._advance_locked(self._clock())
 
+    def _log_first_sound_locked(self, now):
+        """(락 안) 노을 문단 첫 소리 진단 한 줄(12-14 요청 b5bc11c1 — Paseo thinkingPlayer 의 "앞 문단 끝 뒤 Xms").
+        앞 문단 소리가 끝나 넘어온 문단이면 그때부터 잰 ms — 문단 사이 빈틈을 숫자로 잰다(장치 버퍼만큼은 소리가 이어진다).
+        글은 남기지 않는다(조각 수·길이·시간만)."""
+        a = self._audio
+        prev, self._prev_ended_at = self._prev_ended_at, None
+        opened = getattr(a, "opened_at", None)
+        parts = []
+        if prev is not None:
+            parts.append(f"앞 문단 끝 뒤 {round((now - prev) * 1000)}ms")
+        if opened is not None:
+            parts.append(f"맡긴 뒤 {round((time.monotonic() - opened) * 1000)}ms")
+        pieces = getattr(a, "pieces", None)
+        if pieces is not None:
+            parts.append(f"조각 {len(pieces)}")
+        parts.append(f"준비 연결 {getattr(a, 'warm_count', 0)}개")
+        start_sec = getattr(a, "start_sec", None)
+        if start_sec is not None:
+            parts.append(f"시작 모음 {start_sec:g}초")
+        self._log(f"[노을] 문단 {self._cur + 1}/{self._n} 첫 소리 — " + " · ".join(parts))
+
     def _advance_locked(self, now):
         """(락 안) 자연스럽게 다음 조각으로. 세대는 그대로(미리 합성한 소리를 그대로 쓴다).
 
@@ -1610,6 +1720,8 @@ class TtsSession:
         self._target = self._cur
         if not same_para or self._ts is None:
             self._ts = now
+        if not same_para:
+            self._prev_ended_at = now   # 진단(12-14 Paseo run.lastEndedAt) — 다음 문단 첫 소리 줄의 "앞 문단 끝 뒤"
         self._waiting_since = None
         self._cond.notify_all()   # 합성 스레드: 미리 합성할 창이 한 칸 밀렸다
 
@@ -1624,6 +1736,7 @@ class TtsSession:
         """
         self._deadline = None
         self._cur = self._target
+        self._prev_ended_at = None   # 이동 — 앞 문단 끝에서 이어지는 문단이 아니다(진단 줄에 옛 값을 찍지 않게)
         if self._opening_stream is not None:
             opening_idx, token = self._opening_stream
             if not self._cur <= opening_idx <= self._cur + self._prefetch:

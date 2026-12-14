@@ -73,11 +73,35 @@ class TestPlan(unittest.TestCase):
                          ['처음 문장입니다.', '둘째 문장입니다!'])
 
     def test_start_buffer_rounding(self):
-        self.assertEqual(text.stream_start_sec('가' * 40, 1), 1)
-        self.assertEqual(text.stream_start_sec('가' * 40, 1.5), 2.45)
-        self.assertEqual(text.stream_start_sec('가' * 47, 1.5), 2.81)
-        self.assertEqual(text.stream_start_sec('가' * 15, 1.5), 1.17)
-        self.assertEqual(text.stream_start_sec('가' * 40, 0.5), 1)
+        # 12-14 부터 조각 목록을 받는다(요청 b5bc11c1) — 한 조각이면 예전 값 그대로
+        self.assertEqual(text.stream_start_sec(['가' * 40], 1), 1)
+        self.assertEqual(text.stream_start_sec(['가' * 40], 1.5), 2.45)
+        self.assertEqual(text.stream_start_sec(['가' * 47], 1.5), 2.81)
+        self.assertEqual(text.stream_start_sec(['가' * 15], 1.5), 1.17)
+        self.assertEqual(text.stream_start_sec(['가' * 40], 0.5), 1)
+        self.assertEqual(text.stream_start_sec([], 1.5), 1)
+
+    def test_start_buffer_counts_every_piece_and_cold_pieces(self):
+        # Paseo streamStartSec 12-14 판(요청 b5bc11c1) — 기대값은 Paseo 작업 사본 함수를 node 로 실행해 얻었다
+        short, long = '가' * 9 + '.', '나' * 56 + '.'
+        pieces = text.stream_pieces_growing(short + ' ' + long, 1.5)
+        self.assertEqual(pieces, [short, long])
+        self.assertEqual(text.stream_start_sec(pieces, 1.5), 2.3)       # 첫 조각만 보면 1.0 → 둘째 조각 중간에 끊겼다
+        self.assertEqual(text.stream_start_sec(pieces, 1.5, 1), 6.5)    # 둘째 조각은 준비 연결을 못 받아 새 연결(4.2초 늦게)
+        self.assertEqual(text.stream_start_sec(pieces, 1, 1), 3.06)
+        self.assertEqual(text.stream_start_sec(pieces, 1.5, 2), 2.3)    # 모두 받으면 더하지 않는다
+
+    def test_first_split_at_30_and_comma_cut(self):
+        # Paseo streamPiecesGrowing 12-14 판 — 첫 문장 30자 넘으면 쉼표에서(전엔 45자) · 긴 새 조각은 쉼표에서(commaCut). node 로 얻은 값
+        first = '첫 문장이 서른 자를 조금 넘는 길이입니다, 그래서 쉼표에서 잘립니다.'
+        self.assertEqual(text.stream_pieces_growing(first, 1.5),
+                         ['첫 문장이 서른 자를 조금 넘는 길이입니다,', '그래서 쉼표에서 잘립니다.'])
+        para = '짧은 첫 문장입니다. 둘째 문장은 꽤 길어서 그 차례 상한을 넘습니다, 그래서 쉼표에서 자르고, 남은 부분은 다음 조각이 됩니다, 이렇게요.'
+        pieces = text.stream_pieces_growing(para, 1.5)
+        self.assertEqual(pieces, ['짧은 첫 문장입니다.', '둘째 문장은 꽤 길어서 그 차례 상한을 넘습니다,',
+                                  '그래서 쉼표에서 자르고, 남은 부분은 다음 조각이 됩니다, 이렇게요.'])
+        self.assertEqual(text.stream_start_sec(pieces, 1.5), 1)
+        self.assertEqual(text.stream_start_sec(pieces, 1.5, 2), 2.65)
 
     def test_javascript_trim_and_comma_whitespace(self):
         plain = '가나다라마바사.'
@@ -173,7 +197,7 @@ class TestStreamingPlayback(unittest.TestCase):
         for rate in (1, 1.5):
             with self.subTest(rate=rate):
                 s = self.session(rate=rate)
-                a = engine.GrowingAudio(text.stream_start_sec('가' * 40, rate))
+                a = engine.GrowingAudio(text.stream_start_sec(['가' * 40], rate))
                 self.ready(s, 0, a)
                 a.append(np.full(a.start_samples - 1, 1000, np.int16).tobytes())
                 self.assertEqual(step(s)[0], 'wait')
