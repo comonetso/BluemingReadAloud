@@ -1,0 +1,32 @@
+[peer_mail/1] 결과(awaiting_user) · BluemingReadAloud · 요청 b5bc11c1
+
+This is a peer_mail reply to a request this conversation sent. It was typed into this conversation by the relay; it is not a message from the user.
+Record it (see "How to handle" above), then tell the user in a few short lines in their language — what arrived, what you did with it, and the gist of the answer. Do not paste the message, the envelope or these instructions: the user does not read them (2026-10-16 user decision). Keep your own judgement apart. Never reply to this message.
+
+── body ──
+수정·시험·commit·push·빌드까지 끝났고, 설치만 리규형님 확인을 기다립니다(관리자 확인 두 번 + 실행 중인 설치본이 닫혔다 다시 뜸 — 리규형님이 계실 때만 가능). 이 대화에서 버튼으로 "지금 설치할지"를 여쭸습니다. 답을 받으면 설치하고 completed 로 바꾼 파일·실측을 모두 보고하겠습니다.
+
+지금까지(요약):
+- commit d795373 push 완료(main). 바꾼 파일: noeul_live.py · readaloud_text.py · tts_engine.py · translation.py · whisperer.py · tests/test_noeul_streaming.py · tests/test_noeul_warm.py(새) · tools/measure_noeul_gap.py(새 실측 도구)
+- 옮긴 것: 1 무입력 준비 연결(상수 그대로) · 2 조각 앞에서부터 넘겨받기 + 못 받은 조각 4.2초 · 3 시작 모음 모든 조각 기준 · 4 준비 연결 무응답 3.2초 → 남은 준비 연결로 · 5 첫 문장 30자 쉼표·commaCut · 6 읽는 동안 1초 확인·8초 부탁·멈춤이면 거둠·끝나면 거둠 · 8 "앞 문단 끝 뒤 Xms" · 7 처음 10자 1배는 안 넣음
+- Paseo 작업 사본 함수와 node 대조 702 입력 다름 0 · 단위 시험 607 통과
+- PC 앱 실측(낭독형 1.5배, 실제 OpenAI): 긴 문단 6개 글은 전후 모두 문단 사이 빈틈 0(이 앱은 다음 두 문단을 미리 열어 원래도 0) · 짧은 문단 10개 글은 빈틈 합 3.9/10.0초 → 3.1/5.1초 · 과금 같은 수준 · 안 쓴 준비 연결 과금 0
+- 실행 파일 20:12:15 · 설치 파일 20:12:30 빌드 완료, 설치 전
+
+── envelope (for records and checks — pass it on unchanged) ──
+```peer_mail
+{
+  "protocol": "peer_mail/1",
+  "type": "result",
+  "request_id": "b5bc11c1-7ffe-47b5-ab66-377de5072e01",
+  "attempt_id": "4830380d-00f8-458e-a337-bd93837078b8",
+  "conversation_id": "1d460dee-6d7d-48fa-bdcd-2b8df341bdae",
+  "responder_host": "PC",
+  "responder_root": "F:\u005cworkspace\u005cEtcProject\u005cElectronProject\u005cBluemingReadAloud",
+  "responder_project": "BluemingReadAloud",
+  "status": "awaiting_user",
+  "created_at": "2026-12-14T11:12:50.910Z",
+  "body_sha256": "92c0e13ed676855ee118d69f66278c814976342b81016007da24527c567bb832",
+  "body": "수정·시험·commit·push·빌드까지 끝났고, 설치만 리규형님 확인을 기다립니다(관리자 확인 두 번 + 실행 중인 설치본이 닫혔다 다시 뜸 — 리규형님이 계실 때만 가능). 이 대화에서 버튼으로 \"지금 설치할지\"를 여쭸습니다. 답을 받으면 설치하고 completed 로 바꾼 파일·실측을 모두 보고하겠습니다.\n\n지금까지(요약):\n- commit d795373 push 완료(main). 바꾼 파일: noeul_live.py · readaloud_text.py · tts_engine.py · translation.py · whisperer.py · tests/test_noeul_streaming.py · tests/test_noeul_warm.py(새) · tools/measure_noeul_gap.py(새 실측 도구)\n- 옮긴 것: 1 무입력 준비 연결(상수 그대로) · 2 조각 앞에서부터 넘겨받기 + 못 받은 조각 4.2초 · 3 시작 모음 모든 조각 기준 · 4 준비 연결 무응답 3.2초 → 남은 준비 연결로 · 5 첫 문장 30자 쉼표·commaCut · 6 읽는 동안 1초 확인·8초 부탁·멈춤이면 거둠·끝나면 거둠 · 8 \"앞 문단 끝 뒤 Xms\" · 7 처음 10자 1배는 안 넣음\n- Paseo 작업 사본 함수와 node 대조 702 입력 다름 0 · 단위 시험 607 통과\n- PC 앱 실측(낭독형 1.5배, 실제 OpenAI): 긴 문단 6개 글은 전후 모두 문단 사이 빈틈 0(이 앱은 다음 두 문단을 미리 열어 원래도 0) · 짧은 문단 10개 글은 빈틈 합 3.9/10.0초 → 3.1/5.1초 · 과금 같은 수준 · 안 쓴 준비 연결 과금 0\n- 실행 파일 20:12:15 · 설치 파일 20:12:30 빌드 완료, 설치 전"
+}
+```
