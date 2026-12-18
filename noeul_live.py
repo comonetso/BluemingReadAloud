@@ -2,7 +2,7 @@
 """GPT-Live 한국어 목소리 노을(noeul)로 글 한 조각을 읽혀 소리를 받는다 — 크롬 확장 대신 읽어 주는 길(2026-11-18).
 
 왜: 세 읽기 앱(Paseo·이 앱·크롬 확장)의 OpenAI 읽기 목소리는 노을 하나였고(11-17 리규형님), 12-02 부터 노을·비서형·낭독형 셋
-(비서형·낭독형 = 설명 글로 만든 목소리, CUSTOM_VOICES). 노을은 라이브 모델(12-02 부터 gpt-live-1.1) 전용이라 웹소켓으로 붙어야 하는데, 라이브 웹소켓은 키를 Authorization 머리글로만 받고 브라우저는 웹소켓에 머리글을 못 붙인다
+(비서형·낭독형 = 설명 글로 만든 목소리, CUSTOM_VOICES). 노을은 라이브 모델(12-02 부터 gpt-live-1.1 · 12-19 부터 1.2) 전용이라 웹소켓으로 붙어야 하는데, 라이브 웹소켓은 키를 Authorization 머리글로만 받고 브라우저는 웹소켓에 머리글을 못 붙인다
 (크롬 확장 대화 11-18 실측). 그래서 확장이 글을 127.0.0.1:51888 POST /v1/tts/noeul 로 보내면 이 앱이 대신 노을로 읽어 WAV 를
 돌려준다(리규형님 11-18 버튼 "확장의 노을은 읽기 앱에 맡긴다", 요청 peer_mail 91cd11f0).
 앱 직접 읽기는 sink 로 PCM 을 오는 대로 넘긴다. 확장 창구는 예전처럼 완성 WAV 를 받는다.
@@ -60,7 +60,10 @@ from urllib.parse import urlsplit
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
 # 2026-12-02 gpt-live-1 → gpt-live-1.1(Claude State Bar 사전 승인 요청 2d72423f — Paseo 가 먼저 올림, 같은 주소·같은 값
 # 분당 0.05달러, 리규형님 "1.1 이 1.0 보다 조금 나은 듯"). 1.1 에도 한국어 기본 목소리는 노을 하나(햇살·한울은 API 미공개)
-LIVE_MODEL = "gpt-live-1.1"
+# 2026-12-19 gpt-live-1.1 → gpt-live-1.2(Claude State Bar 사전 승인 요청 aec9e44d — 리규형님 결정, Paseo OPENAI_LIVE_MODEL 먼저
+# 올림. 같은 주소·같은 값 분당 0.05달러 · 한국어 기본 목소리 여전히 노을 하나 · 만든 목소리 둘도 그대로 됨 · Paseo 실측 합성 시간
+# 약 18초 글 평균 13.0 → 10.2초, 말 빠르기 같음)
+LIVE_MODEL = "gpt-live-1.2"
 LIVE_VOICE = "noeul"
 # 설명 글로 만든 한국어 여성 목소리 둘(12-02 리규형님이 견본을 듣고 고름 — Paseo server/presentation/tts.ts OPENAI_CUSTOM_VOICES).
 # OpenAI 조직(블루밍)에 저장돼 있어 그 조직 key 로만 부를 수 있다(이 앱 인증 창 OpenAI 키 = Paseo 데몬 키, sha256 앞 d815a191 — 12-02 대조).

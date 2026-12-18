@@ -3260,7 +3260,7 @@ def show_usage_dialog(anchor=None, near=None):
         credit = summary.get("credit") if openai_basis else None   # OpenAI 크레딧 주기(12-03 요청 fc27a821)
         if credit_rows:
             # 노을 금액은 결제 달이 아니라 크레딧 주기(한국 17일 오후 5시) — Paseo 마우스 설명과 같은 줄(12-04 요청 ebc1abe9):
-            # "읽기 사용량 — gpt-live-1.1" · 알약 글 · "키 끝 abcd" · "OpenAI 크레딧 11월 17일 ~ 12월 17일" · "대시보드 $16.83 + 노을 …" ·
+            # "읽기 사용량 — gpt-live-1.2" · 알약 글 · "키 끝 abcd" · "OpenAI 크레딧 11월 17일 ~ 12월 17일" · "대시보드 $16.83 + 노을 …" ·
             # "모든 기기 합계 · 오후 05:30 기준" · 빈 줄 · "초기화 12월 17일 (목) 오후 5:00" · "12일 23시간 뒤 · 한국 17시".
             # 12-03 판은 결제 달 머리 아래 들여쓴 세 줄이었다
             for text, look in credit_rows:
@@ -3499,7 +3499,7 @@ def _usage_pill_text():
     if kind == "openai":
         kind = "openaiSec"     # 노을은 과금 초로 센다(12-02 요청 186ff84b) — 옛 글자 칸은 보이지 않는다
     if kind == "openaiSec" and summary.get("credit"):
-        # 크레딧 주기 금액 "gpt-live-1.1 $16.83 / $100", 100달러를 넘으면 빨강(12-03 요청 fc27a821)
+        # 크레딧 주기 금액 "gpt-live-1.2 $16.83 / $100", 100달러를 넘으면 빨강(12-03 요청 fc27a821)
         return tts_usage.credit_pill_text(summary["credit"], summary["credit_known"], get_msg("pill_no_paseo"))
     row = tts_usage.pill_row(summary, kind)
     texts = {k: get_msg("pill_" + k) for k in ("under", "over", "plain", "no_paseo", "time")}

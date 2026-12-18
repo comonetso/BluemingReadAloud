@@ -475,14 +475,14 @@ class TestSummarize(unittest.TestCase):
         self.assertEqual((chirp["free"], chirp["left"], chirp["over"]), (1_000_000, 0, 110_000))
         self.assertAlmostEqual(chirp["cost"], 3.3)      # 11만 자 × 30달러 / 100만
         self.assertEqual((wave["total"], wave["left"], wave["over"], wave["cost"]), (16, 3_999_984, 0, 0))
-        # 이름표 = Paseo USAGE_KIND_NAME "gpt-live-1.1"(12-04 요청 ebc1abe9 — 그 전엔 "OpenAI")
+        # 이름표 = Paseo USAGE_KIND_NAME "gpt-live-1.2"(12-04 요청 ebc1abe9 부터 Paseo 이름표 — 그 전엔 "OpenAI", 12-19 1.1 → 1.2 요청 aec9e44d)
         self.assertEqual((oa["name"], oa["paseo"], oa["total"], oa["free"], oa["left"], oa["over"]),
-                         ("gpt-live-1.1", 754, 754, None, None, None))
+                         ("gpt-live-1.2", 754, 754, None, None, None))
         self.assertAlmostEqual(oa["cost"], 754 / 60 * 0.05)    # 분당 0.05달러
 
     def test_openai_key_basis_always_shows_openai(self):
         # 12-02 OpenAI 목소리를 고르면 OpenAI 키 칸 기준 — 늘 OpenAI 과금 초 줄(오후 요청 186ff84b), Google 종류는 값이 있을
-        # 때만, 옛 글자 칸 openai 는 숨김. 알약 = "gpt-live-1.1 12분 34초 · 약 $0.63"(Paseo usagePillText 글 그대로 — OpenAI 키가
+        # 때만, 옛 글자 칸 openai 는 숨김. 알약 = "gpt-live-1.2 12분 34초 · 약 $0.63"(Paseo usagePillText 글 그대로 — OpenAI 키가
         # 없어 크레딧을 못 셀 때. 12-04 이름표를 Paseo 와 같게, 요청 ebc1abe9)
         paseo = {"state": "ok", "total": {}, "keys": {"d815a191c4d0": {
             "tail": "abcd", "paseo": {"chirp3hd": 0, "wavenet": 0, "openai": 817, "openaiSec": 600},
@@ -494,15 +494,15 @@ class TestSummarize(unittest.TestCase):
         self.assertEqual((row["paseo"], row["app"], row["extension"], row["total"]), (600, 120.5, 33.5, 754))
         texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자",
                  "no_paseo": " · Paseo 빠짐", "time": "{} {} · 약 {}"}
-        self.assertEqual(tts_usage.pill_text(row, s["paseo_known"], texts), ("gpt-live-1.1 12분 34초 · 약 $0.63", False))
+        self.assertEqual(tts_usage.pill_text(row, s["paseo_known"], texts), ("gpt-live-1.2 12분 34초 · 약 $0.63", False))
         self.assertEqual(tts_usage.pill_text(row, False, dict(texts, time="{} {} · about {}"), language="en"),
-                         ("gpt-live-1.1 12m 34s · about $0.63 · Paseo 빠짐", False))
+                         ("gpt-live-1.2 12m 34s · about $0.63 · Paseo 빠짐", False))
         # 이번 달 아무도 안 썼어도 OpenAI 줄은 0 으로 보인다
         empty = tts_usage.summarize({}, {"state": "missing"}, [], "2026-12", key_id="d815a191c4d0",
                                     shown=tts_usage.OPENAI_SHOWN_KINDS)
         self.assertEqual([(k["kind"], k["total"]) for k in empty["kinds"]], [("openaiSec", 0)])
         self.assertEqual(tts_usage.pill_text(tts_usage.pill_row(empty, "openaiSec"), True, texts),
-                         ("gpt-live-1.1 0초 · 약 $0.00", False))
+                         ("gpt-live-1.2 0초 · 약 $0.00", False))
 
     def test_paseo_unknown_left_out(self):
         s = tts_usage.summarize({"chirp3hd": 5}, {"state": "missing"}, [], "2026-11")
@@ -714,13 +714,13 @@ class TestCreditCycle(TempDirCase):
 
     def test_pill_text_and_red_over_limit(self):
         c = tts_usage.credit_of(self.KID, "2026-12", 7342, 0, now=self.NOW)
-        self.assertEqual(tts_usage.credit_pill_text(c, True, self.no_paseo()), ("gpt-live-1.1 $16.83 / $100", False))
+        self.assertEqual(tts_usage.credit_pill_text(c, True, self.no_paseo()), ("gpt-live-1.2 $16.83 / $100", False))
         self.assertEqual(tts_usage.credit_pill_text(c, False, self.no_paseo()),
-                         ("gpt-live-1.1 $16.83 / $100 · Paseo 빠짐", False))
+                         ("gpt-live-1.2 $16.83 / $100 · Paseo 빠짐", False))
         under = tts_usage.credit_of(self.KID, "2026-12", 0, 119_940, now=self.NEXT)     # 99.95달러
         over = tts_usage.credit_of(self.KID, "2026-12", 0, 120_060, now=self.NEXT)      # 100.05달러 → 빨강
-        self.assertEqual(tts_usage.credit_pill_text(under, True, self.no_paseo()), ("gpt-live-1.1 $99.95 / $100", False))
-        self.assertEqual(tts_usage.credit_pill_text(over, True, self.no_paseo()), ("gpt-live-1.1 $100.05 / $100", True))
+        self.assertEqual(tts_usage.credit_pill_text(under, True, self.no_paseo()), ("gpt-live-1.2 $99.95 / $100", False))
+        self.assertEqual(tts_usage.credit_pill_text(over, True, self.no_paseo()), ("gpt-live-1.2 $100.05 / $100", True))
 
     @staticmethod
     def credit_texts(lang="ko"):
@@ -735,8 +735,8 @@ class TestCreditCycle(TempDirCase):
         # 알약 글은 이 앱 창에선 둘째 줄(Paseo 는 단추 글). 출처별 줄은 이 창 아래 표가 보여 줘서 뺀다
         c = tts_usage.credit_of(self.KID, "2026-12", 7342 + 1234, 0, now=self.NOW)
         lines = tts_usage.credit_lines(c, True, "abcd", None, self.credit_texts(), now=self.NOW)
-        self.assertEqual(lines, [("읽기 사용량 — gpt-live-1.1", "title"),
-                                 ("gpt-live-1.1 $17.86 / $100", None),
+        self.assertEqual(lines, [("읽기 사용량 — gpt-live-1.2", "title"),
+                                 ("gpt-live-1.2 $17.86 / $100", None),
                                  ("키 끝 abcd", None),
                                  ("OpenAI 크레딧 11월 17일 ~ 12월 17일", None),
                                  ("대시보드 $16.83 + 노을 20분 34초", None),
@@ -746,7 +746,7 @@ class TestCreditCycle(TempDirCase):
                                  ("14일 3시간 뒤 · 한국 17시", None)])     # 12-03 13:28 → 12-17 17:00
         # Paseo 몫을 모르면 알약에 " · Paseo 빠짐", 합계 줄은 "이 기기 몫만(…)"
         lines = tts_usage.credit_lines(c, False, "abcd", None, self.credit_texts(), now=self.NOW)
-        self.assertEqual((lines[1], lines[5]), (("gpt-live-1.1 $17.86 / $100 · Paseo 빠짐", None),
+        self.assertEqual((lines[1], lines[5]), (("gpt-live-1.2 $17.86 / $100 · Paseo 빠짐", None),
                                                 ("이 기기 몫만(합계가 아직 없거나 오래됨)", None)))
         # 합계 파일 시각 = 이 PC 시각 두 자리(Paseo toLocaleTimeString ko-KR hour·minute 2-digit)
         updated = "2026-12-03T04:43:21.500Z"
@@ -756,12 +756,12 @@ class TestCreditCycle(TempDirCase):
         # 100달러를 넘으면 첫 줄 "크레딧 넘음"·알약 빨강. 출발점이 아닌 주기는 "노을 …"만
         over = tts_usage.credit_of(self.KID, "2026-12", 0, 120_060, now=self.NEXT)
         lines = tts_usage.credit_lines(over, True, "abcd", None, self.credit_texts(), now=self.NEXT)
-        self.assertEqual(lines[:2], [("읽기 사용량 — 크레딧 넘음", "title_danger"), ("gpt-live-1.1 $100.05 / $100", "danger")])
+        self.assertEqual(lines[:2], [("읽기 사용량 — 크레딧 넘음", "title_danger"), ("gpt-live-1.2 $100.05 / $100", "danger")])
         self.assertEqual(lines[3:5], [("OpenAI 크레딧 12월 17일 ~ 1월 17일", None),
                                       ("노을 " + tts_usage.live_duration_text(120_060), None)])
         self.assertEqual(lines[7][0], "초기화 1월 17일 (일) 오후 5:00")
         en = tts_usage.credit_lines(c, True, "abcd", None, self.credit_texts("en"), now=self.NOW, language="en")
-        self.assertEqual([t for t, _ in en], ["Reading usage — gpt-live-1.1", "gpt-live-1.1 $17.86 / $100", "Key ends abcd",
+        self.assertEqual([t for t, _ in en], ["Reading usage — gpt-live-1.2", "gpt-live-1.2 $17.86 / $100", "Key ends abcd",
                                               "OpenAI credit Nov 17 – Dec 17", "Dashboard $16.83 + Noeul 20m 34s",
                                               "All devices", "", "Resets Thu, Dec 17 5:00 PM", "in 14d 3h · 17:00 Korea time"])
 

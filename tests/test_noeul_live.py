@@ -158,7 +158,7 @@ class TestReadNoeul(unittest.TestCase):
         self.assertIn("session.instructions.append", types)
         self.assertLess(types.index("session.instructions.append"), types.index("session.input_audio.append"))
         start = conn.sent[0]["session"]
-        self.assertEqual(start["model"], "gpt-live-1.1")     # 12-02 1.1 로 올림(Paseo 와 같게, 요청 2d72423f)
+        self.assertEqual(start["model"], "gpt-live-1.2")     # 12-02 1.1(요청 2d72423f) → 12-19 1.2(요청 aec9e44d) — Paseo 와 같게
         self.assertEqual(start["audio"], {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "noeul"}})
         self.assertTrue(start["instructions"].startswith("너는 한국어 원문 낭독만 한다."))
         self.assertNotIn("input", start)        # 11-18 판: 읽을 글은 시작에 넣지 않는다
@@ -187,7 +187,7 @@ class TestReadNoeul(unittest.TestCase):
         for voice, vid, prompt in (("ko_assistant", "voice_6b0f5ff723ec8191ab66dcc2ee23aa09", assistant),
                                    ("ko_narrator", "voice_6b0f6007983881918e6fc6b892a09c6f", narrator)):
             s = noeul_live.live_session(voice, "ko")
-            self.assertEqual(s["model"], "gpt-live-1.1")
+            self.assertEqual(s["model"], "gpt-live-1.2")
             self.assertEqual(s["audio"]["output"], {"voice": {"id": vid}})
             self.assertEqual(s["instructions"], prompt + " " + noeul_live.live_instructions("ko"))
         self.assertEqual(noeul_live.live_session("noeul", "ko")["instructions"], noeul_live.live_instructions("ko"))

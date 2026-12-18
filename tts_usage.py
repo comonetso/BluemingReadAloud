@@ -39,7 +39,7 @@
 #   - 노을 과금 초를 셀 때 키 칸에 "cycles":{"2026-11-17":{"openaiSec":N}} 도 같이 더한다(최근 3 주기). months 는 그대로.
 #     Paseo 가 이 앱 파일·확장 파일(대신 읽기 칸)의 이 칸을 읽어 다음 주기(12-17 17시~)부터 크레딧 합에 넣는다.
 #   - 이번 주기(11-17 ~ 12-17)는 대시보드 16.83달러에서 출발한다(CREDIT_ANCHOR — 그 순간 Paseo 합계 12월 7,342초, 값은 12-04 에도 그대로).
-#   - 알약 "gpt-live-1.1 $16.83 / $100", 100달러를 넘으면 빨강(credit_pill_text). 이 앱 몫은 지금처럼 자기 파일에서 실시간(credit_for).
+#   - 알약 "gpt-live-1.2 $16.83 / $100", 100달러를 넘으면 빨강(credit_pill_text). 이 앱 몫은 지금처럼 자기 파일에서 실시간(credit_for).
 #
 # ⚠️ 여기 숫자는 세 곳이 스스로 센 값이다. 이 기능을 넣기 전에 쓴 양·다른 프로그램이 같은 키로 쓴 양은 빠진다.
 #    실제 청구는 Google Cloud 결제 화면이 정본이다.
@@ -66,7 +66,8 @@ USAGE_KEEP_MONTHS = 13            # 지난해 같은 달까지 (Paseo USAGE_KEEP
 # "오늘부터 초로 새로 세기"). 같은 날 오전엔 그 글자 칸을 "OpenAI" 줄로 보였다(요청 2d72423f).
 # 2026-12-04 이름표를 Paseo USAGE_KIND_NAME 그대로 "gpt-live-1.1"(Claude State Bar 사전 승인 요청 ebc1abe9 — 리규형님 "PC앱 사용량칸도
 # 파세오와 동일하게"). 그 전엔 "OpenAI"(12-02 "맞출지는 따로"). 설정 창 목소리 라벨은 따로 만든다(voice_label — 영향 없음)
-KIND_NAME = {"chirp3hd": "Chirp 3 HD", "wavenet": "WaveNet", "openai": "gpt-live-1.1", "openaiSec": "gpt-live-1.1"}
+# 2026-12-19 "gpt-live-1.2"(노을 모델을 1.2 로 올림 — 요청 aec9e44d, Paseo shared/presentation/speech.ts USAGE_KIND_NAME 도 두 칸 다 1.2)
+KIND_NAME = {"chirp3hd": "Chirp 3 HD", "wavenet": "WaveNet", "openai": "gpt-live-1.2", "openaiSec": "gpt-live-1.2"}
 KIND_PRICE = {"chirp3hd": 30, "wavenet": 4}
 KIND_FREE = {"chirp3hd": 1_000_000, "wavenet": 4_000_000}
 SHOWN_KINDS = ("chirp3hd", "wavenet")   # 요금 화면에 늘 보이는 종류(그 밖은 값이 있을 때만) — Google 키 기준일 때
@@ -86,7 +87,7 @@ CREDIT_KINDS = ("openaiSec",)           # 주기 칸에도 더하는 종류(Pase
 # 그 순간 이 key 의 12월 과금 초 합계 7,342초를 OpenAI 대시보드 11-18~12-03 총 지출 16.83달러에 맞춘다.
 # cycle 은 12-04 경계를 17일로 옮기며 "2026-11-18" → "2026-11-17"(값은 그대로 — Paseo 리규형님 버튼 "출발값 그대로")
 CREDIT_ANCHOR = {"cycle": "2026-11-17", "key_id": "d815a191c4d0", "month": "2026-12", "sec": 7342, "usd": 16.83}
-CREDIT_PILL_NAME = "gpt-live-1.1"       # 크레딧 알약 이름표(Paseo USAGE_KIND_NAME.openaiSec — 요청 fc27a821 화면 모양)
+CREDIT_PILL_NAME = "gpt-live-1.2"       # 크레딧 알약 이름표(Paseo USAGE_KIND_NAME.openaiSec — 요청 fc27a821 화면 모양, 12-19 1.2 — aec9e44d)
 _KST = timedelta(hours=9)
 # OpenAI 목소리 화면 이름(라이브 목소리 이름 → 언어별). 한국어 = Paseo OPENAI_VOICE_NAMES, 영어는 이 앱이 붙인 이름(12-02)
 OPENAI_VOICE_NAMES = {"noeul": {"ko": "노을", "en": "Noeul"},
@@ -872,8 +873,9 @@ def pill_text(row, paseo_known, texts, language="ko"):
     """사용량 알약 글 (2026-11-01 리규형님 버튼 "글자·무료분, 넘으면 달러"). row = summarize 의 kinds 한 줄.
     texts = {"under": "{} {} / {}자", "over": "{} {}자 · {}자 넘음 · 약 {}달러", "plain": "{} {}자", "no_paseo": " · Paseo 빠짐",
     "time": "{} {} · 약 {}"} (messages.py pill_*). 반환 (글, 경고 여부) — 경고 = 무료분을 넘음(빨강).
-    과금 초 줄(openaiSec, 12-02)은 "gpt-live-1.1 12분 34초 · 약 $0.63" — Paseo usagePillText 와 같은 글(리규형님 버튼 "시간과 금액
-    둘 다", 무료분·빨강 없음. 이름표는 12-04 부터 Paseo 와 같은 "gpt-live-1.1" — 요청 ebc1abe9). OpenAI 키가 없어 크레딧을 못 셀 때만 쓴다."""
+    과금 초 줄(openaiSec, 12-02)은 "gpt-live-1.2 12분 34초 · 약 $0.63" — Paseo usagePillText 와 같은 글(리규형님 버튼 "시간과 금액
+    둘 다", 무료분·빨강 없음. 이름표는 12-04 부터 Paseo 와 같은 모델 이름 — 요청 ebc1abe9, 12-19 부터 1.2 — 요청 aec9e44d).
+    OpenAI 키가 없어 크레딧을 못 셀 때만 쓴다."""
     if row["kind"] in TIME_KINDS:
         text = texts["time"].format(row["name"], live_duration_text(row["total"], language), live_cost_text(row["total"]))
         return text + ("" if paseo_known else texts["no_paseo"]), False
@@ -923,7 +925,7 @@ def credit_for(key_id, month, month_row, paseo, app_cycle_sec, now=None):
 
 
 def credit_pill_text(credit, known, no_paseo):
-    """크레딧 알약 글 "gpt-live-1.1 $16.83 / $100" (Paseo creditPillText) → (글, 경고 — 100달러를 넘음 = 빨강).
+    """크레딧 알약 글 "gpt-live-1.2 $16.83 / $100" (Paseo creditPillText) → (글, 경고 — 100달러를 넘음 = 빨강).
     no_paseo = Paseo 몫을 모를 때 붙이는 글(messages.py pill_no_paseo — 다른 알약과 같은 원칙)."""
     text = f"{CREDIT_PILL_NAME} {credit_text(credit)}" + ("" if known else no_paseo)
     return text, credit["usd"] > credit["limit"]
@@ -962,7 +964,7 @@ def _parse_time(value):
 def credit_lines(credit, known, key_tail, updated_at, texts, now=None, language="ko"):
     """사용량 창 맨 위 크레딧 줄(12-04 Claude State Bar 사전 승인 요청 ebc1abe9 — 리규형님 "PC앱 사용량칸도 파세오와 동일하게").
     Paseo client/speechUsageButton.tsx presentation()(노을 크레딧일 때)·creditRange()·resetLines() 의 글과 순서 그대로:
-      "읽기 사용량 — gpt-live-1.1" · "키 끝 abcd" · "OpenAI 크레딧 11월 17일 ~ 12월 17일" · "대시보드 $16.83 + 노을 n분 n초" ·
+      "읽기 사용량 — gpt-live-1.2" · "키 끝 abcd" · "OpenAI 크레딧 11월 17일 ~ 12월 17일" · "대시보드 $16.83 + 노을 n분 n초" ·
       "모든 기기 합계 · 오후 05:30 기준" · 빈 줄 · "초기화 12월 17일 (목) 오후 5:00" · "12일 23시간 뒤 · 한국 17시"
     Paseo 는 금액을 머리줄 단추 글(알약)로 보이고 이 줄들은 그 마우스 설명이다 — 이 앱은 창 하나라 알약 글(credit_pill_text)을
     둘째 줄에 둔다. 출처별·다른 키 줄은 이 창 아래 표·호스트 줄이 이미 보여 줘서 뺀다.

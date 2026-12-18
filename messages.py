@@ -627,7 +627,7 @@ messages = {
     # OpenAI 크레딧 줄 — OpenAI 목소리일 때 사용량 창 맨 위(tts_usage.credit_lines). 12-04 Claude State Bar 사전 승인 요청 ebc1abe9
     # (리규형님 "PC앱 사용량칸도 파세오와 동일하게"): ko 는 Paseo client/speechUsageButton.tsx presentation()·creditRange()·resetLines()
     # 의 글자 그대로 — Paseo 가 바꾸면 같이 바꾼다. en 은 이 앱 번역(Paseo 에 영어 없음). 12-03 판은 들여쓴 세 줄이었다.
-    # {"gpt-live-1.1"}
+    # {"gpt-live-1.2"}
     "usage_credit_title": {
         "ko": "읽기 사용량 — {}",
         "en": "Reading usage — {}"
