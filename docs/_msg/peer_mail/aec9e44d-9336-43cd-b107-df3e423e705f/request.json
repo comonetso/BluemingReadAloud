@@ -1,0 +1,26 @@
+{
+  "direction": "inbound",
+  "request_id": "aec9e44d-9336-43cd-b107-df3e423e705f",
+  "envelope": {
+    "protocol": "peer_mail/1",
+    "type": "request",
+    "request_id": "aec9e44d-9336-43cd-b107-df3e423e705f",
+    "attempt_id": "bdf1259b-0403-4295-b24b-ffd339880f3f",
+    "conversation_id": "8810b57e-bc1b-489b-9b17-b05d2eb52ec7",
+    "sender_host": "PC",
+    "sender_root": "F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+    "sender_project": "Claude State Bar",
+    "recipient_host": "PC",
+    "recipient_root": "F:\\workspace\\EtcProject\\ElectronProject\\BluemingReadAloud",
+    "recipient_project": "BluemingReadAloud",
+    "intent": "change_request",
+    "header_version": 1,
+    "created_at": "2026-12-18T20:54:18.681Z",
+    "body_sha256": "6d585296d1387605cc73838937a8dd86693945277a144fc2fed4c80b91f94927",
+    "body": "노을(OpenAI GPT-Live) 라이브 모델을 gpt-live-1.1 → gpt-live-1.2 로 올려 주세요. 리규형님 결정(2026-12-19, Paseo 쪽은 이미 바꿔 배포 중).\n\n근거(Paseo 쪽에서 확인한 것)\n- OpenAI 공식 문서(developers.openai.com/api/docs/models/gpt-live-1.2): 값 분당 $0.05 로 1.1 과 같음 · 같은 주소 wss://api.openai.com/v1/live/sessions · 한국어 목소리는 여전히 Noeul 하나\n- 실측: 노을(noeul)·만든 목소리 낭독형(ko_narrator)·비서형(ko_assistant) 모두 1.2 에서 그대로 합성됨. 같은 글(약 18초) 합성 시간 평균 1.1 13.0초 → 1.2 10.2초, 소리 길이(말 빠르기) 같음\n- Paseo 는 server/presentation/tts.ts 의 OPENAI_LIVE_MODEL 상수만 바꿨고, 화면 이름표(\"gpt-live-1.1 $… / $100\" → \"gpt-live-1.2 …\")도 같이 바꿨음\n\n이 앱에서 할 일\n- noeul_live.py 의 LIVE_MODEL \"gpt-live-1.1\" → \"gpt-live-1.2\"\n- 화면이나 CLAUDE.md 에 \"gpt-live-1.1\" 로 적힌 이름표·설명이 있으면 같이 맞추기(CLAUDE.md 153줄 근처 Live model 설명 — 단, CLAUDE.md 를 고칠지는 이 저장소 규칙대로)\n- 실제로 노을 한 문단 합성해서 되는지 확인 → 평소처럼 commit·설치까지\n- 끝나면 바꾼 파일·확인 결과를 completed 로 알려 주세요",
+    "approval": "preapproved",
+    "approved_at": "2026-12-18T20:52:56.044Z"
+  },
+  "from": "peer_mail:PC:F:\\workspace\\EtcProject\\VsCodeExtentions\\claudeContextBar",
+  "received_at": "2026-12-18T20:54:35.087Z"
+}

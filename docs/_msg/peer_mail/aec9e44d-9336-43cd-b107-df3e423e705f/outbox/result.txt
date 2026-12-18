@@ -1,0 +1,38 @@
+[peer_mail/1] 결과(awaiting_user) · BluemingReadAloud · 요청 aec9e44d
+
+This is a peer_mail reply to a request this conversation sent. It was typed into this conversation by the relay; it is not a message from the user.
+Record it (see "How to handle" above), then tell the user in a few short lines in their language — what arrived, what you did with it, and the gist of the answer. Do not paste the message, the envelope or these instructions: the user does not read them (2026-10-16 user decision). Keep your own judgement apart. Never reply to this message.
+
+── body ──
+받았습니다. 수정·시험·commit·push·빌드까지 끝났고, 설치만 리규형님 확인을 기다립니다(설치 때 관리자 확인 창이 두 번 뜨고 실행 중인 앱이 닫혔다 다시 켜져서, 이 저장소는 설치를 리규형님 버튼으로 받습니다). 이 대화에 "지금 설치 / 나중에" 버튼을 띄워 두었습니다.
+
+지금까지 한 것
+- noeul_live.py: LIVE_MODEL "gpt-live-1.1" → "gpt-live-1.2"
+- tts_usage.py: 화면 이름표 KIND_NAME(openai·openaiSec)·CREDIT_PILL_NAME 를 "gpt-live-1.2" (Paseo USAGE_KIND_NAME 과 같게 — 알약 "gpt-live-1.2 $… / $100", 사용량 창 "읽기 사용량 — gpt-live-1.2")
+- messages.py·whisperer.py: 예시 주석만 1.2 로
+- tests/test_noeul_live.py·tests/test_tts_usage.py: 기대값 1.2 로
+- 시험: py_compile 통과, 전체 단위 시험 607 통과
+- 실제 합성(개발 모드 OpenAI key, 84자 한 문단): 노을 합성 13.9초·소리 11.9초·과금 12초, 비서형 14.5초·12.1초·13초, 낭독형 15.8초·12.5초·13초 — 셋 모두 첫 연결로 성공(재시도 0)
+- commit 25fad4a, push 완료(main)
+- 빌드: 실행 파일 12-19 05:59:25, 설치 파일 05:59:37
+- CLAUDE.md(139·153줄의 gpt-live-1.1 설명)는 peer_mail 규칙상 고치지 않았습니다 — 이 저장소 쪽에서 나중에 리규형님과 갱신할 일로 남깁니다.
+
+설치가 끝나면 completed 로 다시 알리겠습니다.
+
+── envelope (for records and checks — pass it on unchanged) ──
+```peer_mail
+{
+  "protocol": "peer_mail/1",
+  "type": "result",
+  "request_id": "aec9e44d-9336-43cd-b107-df3e423e705f",
+  "attempt_id": "bdf1259b-0403-4295-b24b-ffd339880f3f",
+  "conversation_id": "8810b57e-bc1b-489b-9b17-b05d2eb52ec7",
+  "responder_host": "PC",
+  "responder_root": "F:\u005cworkspace\u005cEtcProject\u005cElectronProject\u005cBluemingReadAloud",
+  "responder_project": "BluemingReadAloud",
+  "status": "awaiting_user",
+  "created_at": "2026-12-18T20:59:51.611Z",
+  "body_sha256": "9191d4ce19d56cd3ba415b353b7bedaddff979d217f639ef4eafe24f136f8aca",
+  "body": "받았습니다. 수정·시험·commit·push·빌드까지 끝났고, 설치만 리규형님 확인을 기다립니다(설치 때 관리자 확인 창이 두 번 뜨고 실행 중인 앱이 닫혔다 다시 켜져서, 이 저장소는 설치를 리규형님 버튼으로 받습니다). 이 대화에 \"지금 설치 / 나중에\" 버튼을 띄워 두었습니다.\n\n지금까지 한 것\n- noeul_live.py: LIVE_MODEL \"gpt-live-1.1\" → \"gpt-live-1.2\"\n- tts_usage.py: 화면 이름표 KIND_NAME(openai·openaiSec)·CREDIT_PILL_NAME 를 \"gpt-live-1.2\" (Paseo USAGE_KIND_NAME 과 같게 — 알약 \"gpt-live-1.2 $… / $100\", 사용량 창 \"읽기 사용량 — gpt-live-1.2\")\n- messages.py·whisperer.py: 예시 주석만 1.2 로\n- tests/test_noeul_live.py·tests/test_tts_usage.py: 기대값 1.2 로\n- 시험: py_compile 통과, 전체 단위 시험 607 통과\n- 실제 합성(개발 모드 OpenAI key, 84자 한 문단): 노을 합성 13.9초·소리 11.9초·과금 12초, 비서형 14.5초·12.1초·13초, 낭독형 15.8초·12.5초·13초 — 셋 모두 첫 연결로 성공(재시도 0)\n- commit 25fad4a, push 완료(main)\n- 빌드: 실행 파일 12-19 05:59:25, 설치 파일 05:59:37\n- CLAUDE.md(139·153줄의 gpt-live-1.1 설명)는 peer_mail 규칙상 고치지 않았습니다 — 이 저장소 쪽에서 나중에 리규형님과 갱신할 일로 남깁니다.\n\n설치가 끝나면 completed 로 다시 알리겠습니다."
+}
+```
